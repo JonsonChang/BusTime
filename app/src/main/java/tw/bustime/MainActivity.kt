@@ -20,6 +20,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -27,6 +28,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -61,16 +64,22 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DepartureBoardScreen(state: DepartureBoardState, onRefresh: () -> Unit) {
-    // 只有使用者下拉時才顯示下拉的轉圈；每 30 秒的自動更新不顯示。
-    var pulled by remember { mutableStateOf(false) }
-    LaunchedEffect(state.isLoading) { if (!state.isLoading) pulled = false }
+private fun DepartureBoardScreen(state: DepartureBoardState, onRefresh: () -> Job) {
+    // 只有使用者下拉時才顯示下拉的轉圈，直到這次下拉處理完畢；每 30 秒的自動更新不顯示。
+    var pulling by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     Scaffold { innerPadding ->
         PullToRefreshBox(
-            isRefreshing = pulled && state.isLoading,
+            isRefreshing = pulling,
             onRefresh = {
-                pulled = true
-                onRefresh()
+                pulling = true
+                scope.launch {
+                    try {
+                        onRefresh().join()
+                    } finally {
+                        pulling = false
+                    }
+                }
             },
             modifier = Modifier
                 .fillMaxSize()
@@ -149,7 +158,8 @@ private val HOUR_MINUTE_SECOND: DateTimeFormatter = DateTimeFormatter.ofPattern(
 
 private fun Departure.timeText(): String? = when (kind) {
     DepartureKind.Realtime -> if (isDepartingSoon) "即將發車" else "$minutes 分"
-    DepartureKind.Scheduled -> "${scheduledTime?.format(HOUR_MINUTE)}（$minutes 分）"
+    DepartureKind.Scheduled ->
+        "${scheduledTime?.format(HOUR_MINUTE)}（${if (isScheduledTimePassed) "表定已過" else "$minutes 分"}）"
     DepartureKind.NoDeparture -> noDepartureReason?.text()
     DepartureKind.FetchFailed -> "更新失敗"
 }

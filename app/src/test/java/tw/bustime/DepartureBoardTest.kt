@@ -471,7 +471,6 @@ class DepartureBoardTest {
             },
             clock = { tenPm },
         )
-        assertEquals(false, board.state.value.isLoading)
 
         val refreshing = launch { board.refresh() }
         yield()
@@ -522,5 +521,34 @@ class DepartureBoardTest {
         assertEquals(1, fetchCountWhileFirstRunning)
         assertEquals(true, stillLoading)
         assertEquals(4, board.state.value.departures.size)
+    }
+
+    @Test
+    fun `有 etas 時即使缺少 comeTime 欄位仍是即時發車時間`() = runBlocking {
+        val board = board(mapOf("713" to withYongningEstimate("713") { it.replace(""""comeTime":"9\u5206",""", "") }))
+
+        board.refresh()
+
+        assertEquals(DepartureKind.Realtime, board.departureOf("713").kind)
+    }
+
+    @Test
+    fun `表定時刻已過的班表發車時間標示表定已過，剛好是現在或之後的不標示`() = runBlocking {
+        val passed = board(mapOf("717" to route717ScheduledAt("21:58")))
+        val rightNow = board(mapOf("717" to route717ScheduledAt("22:00")))
+        val later = board()
+
+        passed.refresh()
+        rightNow.refresh()
+        later.refresh()
+
+        assertEquals(true, passed.departureOf("717").isScheduledTimePassed)
+        assertEquals(false, rightNow.departureOf("717").isScheduledTimePassed)
+        assertEquals(false, later.departureOf("717").isScheduledTimePassed)
+    }
+
+    @Test
+    fun `第一次更新之前看板狀態就是載入中`() {
+        assertEquals(true, board().state.value.isLoading)
     }
 }

@@ -8,6 +8,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -53,14 +54,16 @@ enum class NoDepartureReason {
 data class Departure(
     val routeNumber: String,
     val kind: DepartureKind,
-    /** 距離現在幾分鐘；無發車時間時為 null。 */
+    /** 距離現在幾分鐘；無發車時間或抓取失敗時為 null。 */
     val minutes: Int?,
-    /** 車牌；班表發車時間沒有車牌。 */
+    /** 車牌；只有即時發車時間有車牌。 */
     val busPlate: String?,
     /** 班表發車時間的表定時刻；即時發車時間為 null。 */
     val scheduledTime: LocalTime? = null,
     /** 即將發車：即時發車時間少於 3 分鐘。 */
     val isDepartingSoon: Boolean = false,
+    /** 表定已過：班表發車時間的表定時刻已過但還沒發車（分鐘數為 0）。 */
+    val isScheduledTimePassed: Boolean = false,
     /** 無發車時間的原因；有發車時間時為 null。 */
     val noDepartureReason: NoDepartureReason? = null,
 )
@@ -82,7 +85,7 @@ class DepartureBoard(
     private val routeDataSource: RouteDataSource,
     private val clock: Clock,
 ) {
-    private val _state = MutableStateFlow(DepartureBoardState())
+    private val _state = MutableStateFlow(DepartureBoardState(isLoading = true)) // 還沒有任何資料，等第一次更新
     val state: StateFlow<DepartureBoardState> = _state
     private val refreshing = Mutex()
 
@@ -140,7 +143,6 @@ class DepartureBoard(
             return noDeparture(routeNumber, NoDepartureReason.Detoured)
         }
         val etas = estimate["etas"]!!.jsonArray.map { it.jsonObject }
-        val comeTime = estimate["comeTime"]!!.jsonPrimitive.content
         val nextDeparture = etas.minByOrNull { it.int("etaTime") }
         if (nextDeparture != null) {
             val minutes = nextDeparture.int("etaTime")
@@ -153,13 +155,16 @@ class DepartureBoard(
             )
         }
         // comeTime 為空字串，或不是 HH:mm（spec 未定義），都沒有任何時間資料：未發車。
+        val comeTime = estimate["comeTime"]?.jsonPrimitive?.contentOrNull.orEmpty()
         val scheduledTime = scheduledTimeOf(comeTime) ?: return noDeparture(routeNumber, NoDepartureReason.NotYetDeparted)
+        val minutesFromNow = minutesFromNow(scheduledTime, now)
         return Departure(
             routeNumber = routeNumber,
             kind = DepartureKind.Scheduled,
-            minutes = minutesUntil(scheduledTime, now),
+            minutes = minutesFromNow.coerceAtLeast(0), // 表定已過時當作 0 分
             busPlate = null,
             scheduledTime = scheduledTime,
+            isScheduledTimePassed = minutesFromNow < 0,
         )
     }
 
@@ -174,12 +179,12 @@ class DepartureBoard(
     private fun scheduledTimeOf(comeTime: String): LocalTime? =
         if (SCHEDULED_TIME_FORMAT.matches(comeTime)) LocalTime.parse(comeTime) else null
 
-    /** 表定時刻比現在早超過 12 小時就視為隔天（跨午夜）；只早一點點就當作 0 分（表定已過）。 */
-    private fun minutesUntil(scheduledTime: LocalTime, now: LocalDateTime): Int {
+    /** 表定時刻距離現在幾分鐘，已過為負數；表定時刻比現在早超過 12 小時就視為隔天（跨午夜）。 */
+    private fun minutesFromNow(scheduledTime: LocalTime, now: LocalDateTime): Int {
         val thisMinute = now.truncatedTo(ChronoUnit.MINUTES)
         val today = thisMinute.toLocalDate().atTime(scheduledTime)
         val departure = if (today.isBefore(thisMinute.minusHours(12))) today.plusDays(1) else today
-        return Duration.between(thisMinute, departure).toMinutes().toInt().coerceAtLeast(0)
+        return Duration.between(thisMinute, departure).toMinutes().toInt()
     }
 
     private fun JsonObject.obj(key: String): JsonObject = this[key]!!.jsonObject

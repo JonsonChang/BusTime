@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace = "tw.bustime"
-    // 近期 AndroidX（core 1.19、lifecycle 2.11）要求編譯目標為 API 37。
+    // 近期 AndroidX（lifecycle 2.11）要求編譯目標為 API 37。
     compileSdk = 37
 
     defaultConfig {
@@ -33,7 +33,6 @@ android {
 }
 
 dependencies {
-    implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
