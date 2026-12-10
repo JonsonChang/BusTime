@@ -1,8 +1,12 @@
 package tw.bustime
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import java.io.IOException
 import java.time.LocalDateTime
 import java.time.LocalTime
 
@@ -13,12 +17,16 @@ class DepartureBoardTest {
     private fun fixture(routeNumber: String): String =
         javaClass.getResource("/route-$routeNumber.json")!!.readText()
 
-    /** 用 fixture 當路線資料來源；`overrides` 可替換個別路線的回應。 */
+    /** 用 fixture 當路線資料來源；`overrides` 可替換個別路線的回應，`failingRoutes` 的路線會丟出錯誤。 */
     private fun board(
         overrides: Map<String, String> = emptyMap(),
+        failingRoutes: Set<String> = emptySet(),
         now: LocalDateTime = tenPm,
     ): DepartureBoard = DepartureBoard(
-        routeDataSource = { routeNumber -> overrides[routeNumber] ?: fixture(routeNumber) },
+        routeDataSource = { routeNumber ->
+            if (routeNumber in failingRoutes) throw IOException("network down")
+            overrides[routeNumber] ?: fixture(routeNumber)
+        },
         clock = { now },
     )
 
@@ -364,5 +372,111 @@ class DepartureBoardTest {
         board.refresh()
 
         assertEquals(DepartureKind.Realtime, board.departureOf("713").kind)
+    }
+
+    @Test
+    fun `單一路線抓取失敗時那一列標示抓取失敗並排在最後，其他列照常顯示`() = runBlocking {
+        val board = board(failingRoutes = setOf("713"))
+
+        board.refresh()
+
+        assertEquals(
+            listOf(
+                "715" to DepartureKind.Realtime,
+                "717" to DepartureKind.Scheduled,
+                "713" to DepartureKind.FetchFailed,
+                "716" to DepartureKind.NoDeparture,
+            ),
+            board.state.value.departures.map { it.routeNumber to it.kind },
+        )
+        assertEquals(null, board.departureOf("713").minutes)
+        assertEquals(false, board.state.value.lastRefreshFailed)
+        assertEquals(tenPm, board.state.value.dataTime)
+    }
+
+    @Test
+    fun `單一路線回應無法解析時也標示抓取失敗`() = runBlocking {
+        val board = board(overrides = mapOf("715" to "<html>502 Bad Gateway</html>"))
+
+        board.refresh()
+
+        assertEquals(DepartureKind.FetchFailed, board.departureOf("715").kind)
+        assertEquals(DepartureKind.Realtime, board.departureOf("713").kind)
+    }
+
+    @Test
+    fun `全部路線都抓取失敗時保留上一次的看板，標示更新失敗，資料時間不變`() = runBlocking {
+        var networkDown = false
+        var now = tenPm
+        val board = DepartureBoard(
+            routeDataSource = { routeNumber ->
+                if (networkDown) throw IOException("airplane mode")
+                fixture(routeNumber)
+            },
+            clock = { now },
+        )
+        board.refresh()
+        val lastGoodDepartures = board.state.value.departures
+
+        networkDown = true
+        now = tenPm.plusSeconds(30)
+        board.refresh()
+
+        assertEquals(lastGoodDepartures, board.state.value.departures)
+        assertEquals(tenPm, board.state.value.dataTime)
+        assertEquals(true, board.state.value.lastRefreshFailed)
+    }
+
+    @Test
+    fun `第一次載入就全部失敗時看板狀態是失敗且沒有任何列`() = runBlocking {
+        val board = board(failingRoutes = setOf("713", "715", "716", "717"))
+
+        board.refresh()
+
+        assertEquals(emptyList<Departure>(), board.state.value.departures)
+        assertEquals(true, board.state.value.lastRefreshFailed)
+        assertEquals(null, board.state.value.dataTime)
+    }
+
+    @Test
+    fun `更新失敗後再次更新成功時清除更新失敗並更新資料時間`() = runBlocking {
+        var networkDown = true
+        val board = DepartureBoard(
+            routeDataSource = { routeNumber ->
+                if (networkDown) throw IOException("airplane mode")
+                fixture(routeNumber)
+            },
+            clock = { tenPm },
+        )
+        board.refresh()
+
+        networkDown = false
+        board.refresh()
+
+        assertEquals(false, board.state.value.lastRefreshFailed)
+        assertEquals(tenPm, board.state.value.dataTime)
+        assertEquals(4, board.state.value.departures.size)
+    }
+
+    @Test
+    fun `更新進行中時看板狀態是載入中，完成後不是`() = runBlocking {
+        val response = CompletableDeferred<Unit>()
+        val board = DepartureBoard(
+            routeDataSource = { routeNumber ->
+                response.await()
+                fixture(routeNumber)
+            },
+            clock = { tenPm },
+        )
+        assertEquals(false, board.state.value.isLoading)
+
+        val refreshing = launch { board.refresh() }
+        yield()
+        val whileRefreshing = board.state.value.isLoading
+        response.complete(Unit)
+        refreshing.join()
+
+        assertEquals(true, whileRefreshing)
+        assertEquals(false, board.state.value.isLoading)
     }
 }

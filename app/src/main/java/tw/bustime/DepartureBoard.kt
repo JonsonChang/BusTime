@@ -1,7 +1,9 @@
 package tw.bustime
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
@@ -31,6 +33,8 @@ enum class DepartureKind {
     Scheduled,
     /** 無發車時間，原因見 [Departure.noDepartureReason] */
     NoDeparture,
+    /** 抓取失敗：這條路線這次沒抓到或解析不了 */
+    FetchFailed,
 }
 
 /** 無發車時間的原因。 */
@@ -64,6 +68,10 @@ data class DepartureBoardState(
     val departures: List<Departure> = emptyList(),
     /** 資料時間：最後一次成功更新的時刻。 */
     val dataTime: LocalDateTime? = null,
+    /** 最近一次更新是否失敗（所有路線都抓取失敗）。 */
+    val lastRefreshFailed: Boolean = false,
+    /** 是否載入中（更新進行中）。 */
+    val isLoading: Boolean = false,
 ) {
     /** 最快一班：發車時間距離現在最近的那一班；沒有任何發車時間時為 null。 */
     val fastest: Departure? get() = departures.firstOrNull { it.minutes != null }
@@ -77,9 +85,10 @@ class DepartureBoard(
     val state: StateFlow<DepartureBoardState> = _state
 
     suspend fun refresh() {
+        _state.update { it.copy(isLoading = true) }
         val now = clock.now()
         val departures = WATCHED_ROUTES
-            .map { routeNumber -> departureOf(routeNumber, routeDataSource.fetch(routeNumber), now) }
+            .map { routeNumber -> fetchDeparture(routeNumber, now) }
             .sortedWith(
                 compareBy<Departure>(
                     { it.minutes == null }, // 無發車時間排在最後
@@ -88,8 +97,23 @@ class DepartureBoard(
                     { it.routeNumber },
                 ),
             )
-        _state.value = DepartureBoardState(departures = departures, dataTime = now)
+        _state.value = if (departures.all { it.kind == DepartureKind.FetchFailed }) {
+            // 全部失敗：保留上一次成功的看板與資料時間，只標示更新失敗。
+            _state.value.copy(lastRefreshFailed = true, isLoading = false)
+        } else {
+            DepartureBoardState(departures = departures, dataTime = now)
+        }
     }
+
+    /** 抓取並判定一條路線；抓不到或解析不了時，這一列標示抓取失敗，不影響其他路線。 */
+    private suspend fun fetchDeparture(routeNumber: String, now: LocalDateTime): Departure =
+        try {
+            departureOf(routeNumber, routeDataSource.fetch(routeNumber), now)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Departure(routeNumber = routeNumber, kind = DepartureKind.FetchFailed, minutes = null, busPlate = null)
+        }
 
     /** 依網站前端的發車時間判定規則，先符合者為準。 */
     private fun departureOf(routeNumber: String, routeJson: String, now: LocalDateTime): Departure {
