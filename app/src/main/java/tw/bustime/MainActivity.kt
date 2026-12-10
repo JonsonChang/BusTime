@@ -14,6 +14,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -59,20 +60,17 @@ private fun DepartureBoardScreen(state: DepartureBoardState) {
         ) {
             state.fastest?.let { FastestDeparture(it) }
             state.departures.forEach { departure ->
-                if (departure.kind == DepartureKind.NoDeparture) {
-                    // 無發車時間：顯示原因，以灰色低調呈現。
-                    Text(
-                        text = "${departure.routeNumber}　${departure.noDepartureReason?.text()}",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                    )
-                } else {
-                    Text(
-                        text = listOfNotNull(departure.routeNumber, departure.timeText(), departure.busPlate, departure.kindText())
-                            .joinToString("　"),
-                        style = MaterialTheme.typography.titleLarge,
-                    )
-                }
+                Text(
+                    text = listOfNotNull(departure.routeNumber, departure.timeText(), departure.busPlate, departure.kindText())
+                        .joinToString("　"),
+                    style = MaterialTheme.typography.titleLarge,
+                    // 無發車時間的列以灰色低調呈現。
+                    color = if (departure.kind == DepartureKind.NoDeparture) {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                    } else {
+                        Color.Unspecified
+                    },
+                )
             }
         }
     }
@@ -96,16 +94,16 @@ private fun FastestDeparture(departure: Departure) {
 
 private val HOUR_MINUTE: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
-private fun Departure.timeText(): String = when (kind) {
+private fun Departure.timeText(): String? = when (kind) {
     DepartureKind.Realtime -> if (isDepartingSoon) "即將發車" else "$minutes 分"
     DepartureKind.Scheduled -> "${scheduledTime?.format(HOUR_MINUTE)}（$minutes 分）"
-    DepartureKind.NoDeparture -> noDepartureReason?.text().orEmpty()
+    DepartureKind.NoDeparture -> noDepartureReason?.text()
 }
 
-private fun Departure.kindText(): String = when (kind) {
+private fun Departure.kindText(): String? = when (kind) {
     DepartureKind.Realtime -> "即時"
     DepartureKind.Scheduled -> "班表"
-    DepartureKind.NoDeparture -> "無發車時間"
+    DepartureKind.NoDeparture -> null
 }
 
 private fun NoDepartureReason.text(): String = when (this) {

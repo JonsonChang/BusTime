@@ -4,7 +4,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -97,7 +97,7 @@ class DepartureBoard(
             .obj("data").obj("route").obj("estimateTimes")["edges"]!!.jsonArray
             .map { it.jsonObject.obj("node") }
             .first { it.int("id") == YONGNING_STATION_ID && it.int("goBack") == TOWARD_BADE }
-        if (!estimate.bool("isOperationDay")) return noDeparture(routeNumber, NoDepartureReason.NotOperatingToday)
+        if (!estimate.bool("isOperationDay", default = true)) return noDeparture(routeNumber, NoDepartureReason.NotOperatingToday)
         if (estimate.bool("isSuspended")) return noDeparture(routeNumber, NoDepartureReason.LastBusDeparted)
         if (estimate.bool("isConstruction") || estimate.bool("isEvent")) {
             return noDeparture(routeNumber, NoDepartureReason.Detoured)
@@ -147,8 +147,9 @@ class DepartureBoard(
 
     private fun JsonObject.obj(key: String): JsonObject = this[key]!!.jsonObject
     private fun JsonObject.int(key: String): Int = this[key]!!.jsonPrimitive.int
-    /** 欄位不存在時視為 false。 */
-    private fun JsonObject.bool(key: String): Boolean = this[key]?.jsonPrimitive?.boolean ?: false
+    /** 欄位不存在或為 JSON null 時回傳 [default]。 */
+    private fun JsonObject.bool(key: String, default: Boolean = false): Boolean =
+        this[key]?.jsonPrimitive?.booleanOrNull ?: default
 
     private companion object {
         /** 關注路線。 */

@@ -41,9 +41,9 @@ class DepartureBoardTest {
 
     private fun String.notOperatingToday() = replace(""""isOperationDay":true""", """"isOperationDay":false""")
 
-    /** 在 estimate 加上 fixture 裡沒有的布林欄位（例如 isConstruction、isEvent）。 */
-    private fun String.with(field: String, value: Boolean) =
-        replace(""""isSuspended":""", """"$field":$value,"isSuspended":""")
+    /** 在 estimate 加上 fixture 裡沒有的欄位（例如 isConstruction、isEvent），值為 JSON 字面值。 */
+    private fun String.withEstimateFlag(field: String, jsonValue: Any) =
+        replace(""""isSuspended":""", """"$field":$jsonValue,"isSuspended":""")
 
     private fun route713WithEtas(towardBade: Boolean, etas: String): String =
         withYongningEstimate("713", towardBade) { it.replace(Regex(""""etas":\[.*]"""), """"etas":$etas""") }
@@ -256,8 +256,8 @@ class DepartureBoardTest {
     fun `isConstruction 或 isEvent 為 true 時是改道不停靠，即使有 etas`() = runBlocking {
         val board = board(
             mapOf(
-                "713" to withYongningEstimate("713") { it.with("isConstruction", true) },
-                "715" to withYongningEstimate("715") { it.with("isEvent", true) },
+                "713" to withYongningEstimate("713") { it.withEstimateFlag("isConstruction", true) },
+                "715" to withYongningEstimate("715") { it.withEstimateFlag("isEvent", true) },
             ),
         )
 
@@ -278,7 +278,7 @@ class DepartureBoardTest {
 
     @Test
     fun `etas 為空且 comeTime 不是 HH點mm 時也是未發車，不會從清單消失`() = runBlocking {
-        val board = board(mapOf("717" to route717ScheduledAt("\u9032\u7ad9\u4e2d")))
+        val board = board(mapOf("717" to route717ScheduledAt("進站中")))
 
         board.refresh()
 
@@ -290,9 +290,9 @@ class DepartureBoardTest {
         val board = board(
             mapOf(
                 // 716 本身 isSuspended
-                "716" to withYongningEstimate("716") { it.notOperatingToday().with("isConstruction", true) },
+                "716" to withYongningEstimate("716") { it.notOperatingToday().withEstimateFlag("isConstruction", true) },
                 "717" to withYongningEstimate("717") {
-                    it.replace(""""isSuspended":false""", """"isSuspended":true""").with("isEvent", true)
+                    it.replace(""""isSuspended":false""", """"isSuspended":true""").withEstimateFlag("isEvent", true)
                 },
             ),
         )
@@ -308,7 +308,7 @@ class DepartureBoardTest {
         val board = board(
             mapOf(
                 "713" to withYongningEstimate("713") { it.notOperatingToday() },
-                "715" to withYongningEstimate("715") { it.with("isEvent", true) },
+                "715" to withYongningEstimate("715") { it.withEstimateFlag("isEvent", true) },
             ),
         )
 
@@ -331,5 +331,38 @@ class DepartureBoardTest {
 
         assertEquals(4, board.state.value.departures.size)
         assertEquals(null, board.state.value.fastest)
+    }
+
+    @Test
+    fun `改道不停靠優先於班表發車時間`() = runBlocking {
+        val board = board(mapOf("717" to withYongningEstimate("717") { it.withEstimateFlag("isEvent", true) }))
+
+        board.refresh()
+
+        assertEquals(NoDepartureReason.Detoured, board.departureOf("717").noDepartureReason)
+    }
+
+    @Test
+    fun `回應缺少 isOperationDay 欄位時不判定為今日未營運`() = runBlocking {
+        val board = board(mapOf("713" to withYongningEstimate("713") { it.replace(""","isOperationDay":true""", "") }))
+
+        board.refresh()
+
+        assertEquals(DepartureKind.Realtime, board.departureOf("713").kind)
+    }
+
+    @Test
+    fun `isConstruction 或 isEvent 為 JSON null 時視為 false`() = runBlocking {
+        val board = board(
+            mapOf(
+                "713" to withYongningEstimate("713") {
+                    it.withEstimateFlag("isConstruction", "null").withEstimateFlag("isEvent", "null")
+                },
+            ),
+        )
+
+        board.refresh()
+
+        assertEquals(DepartureKind.Realtime, board.departureOf("713").kind)
     }
 }
