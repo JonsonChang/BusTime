@@ -18,7 +18,7 @@ class DepartureBoardViewModel(private val board: DepartureBoard) : ViewModel() {
     }
 
     /** 畫面在前景（lifecycle STARTED）時每 30 秒更新一次，切到背景就停止，回到前景時立刻更新。 */
-    suspend fun refreshEvery30SecondsWhileStarted(lifecycle: Lifecycle) {
+    suspend fun autoRefreshWhileStarted(lifecycle: Lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 board.refresh()

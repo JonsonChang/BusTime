@@ -60,7 +60,7 @@ class DepartureBoardViewModelTest {
     @Test
     fun `畫面在前景時立刻更新一次，之後每 30 秒更新一次`() = runTest(dispatcher) {
         moveTo(Lifecycle.State.STARTED)
-        val autoRefresh = launch { viewModel.refreshEvery30SecondsWhileStarted(lifecycle) }
+        val autoRefresh = launch { viewModel.autoRefreshWhileStarted(lifecycle) }
         runCurrent()
         assertEquals(1, refreshCount)
 
@@ -78,7 +78,7 @@ class DepartureBoardViewModelTest {
     @Test
     fun `切到背景就停止自動更新，回到前景時立刻更新`() = runTest(dispatcher) {
         moveTo(Lifecycle.State.STARTED)
-        val autoRefresh = launch { viewModel.refreshEvery30SecondsWhileStarted(lifecycle) }
+        val autoRefresh = launch { viewModel.autoRefreshWhileStarted(lifecycle) }
         runCurrent()
 
         moveTo(Lifecycle.State.CREATED)

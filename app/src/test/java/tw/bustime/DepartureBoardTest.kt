@@ -1,6 +1,9 @@
 package tw.bustime
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
@@ -478,5 +481,46 @@ class DepartureBoardTest {
 
         assertEquals(true, whileRefreshing)
         assertEquals(false, board.state.value.isLoading)
+    }
+
+    @Test
+    fun `更新途中被取消時不會卡在載入中`() = runBlocking {
+        val board = DepartureBoard(
+            routeDataSource = { awaitCancellation() },
+            clock = { tenPm },
+        )
+
+        val refreshing = launch { board.refresh() }
+        yield()
+        refreshing.cancelAndJoin()
+
+        assertEquals(false, board.state.value.isLoading)
+    }
+
+    @Test
+    fun `已有更新進行中時，再次更新不會重複抓取`() = runBlocking {
+        val response = CompletableDeferred<Unit>()
+        var fetchCount = 0
+        val board = DepartureBoard(
+            routeDataSource = { routeNumber ->
+                if (routeNumber == "713") fetchCount++
+                response.await()
+                fixture(routeNumber)
+            },
+            clock = { tenPm },
+        )
+
+        val first = launch { board.refresh() }
+        yield()
+        val second = launch { board.refresh() } // 例如自動更新途中使用者下拉
+        yield()
+        val fetchCountWhileFirstRunning = fetchCount
+        val stillLoading = board.state.value.isLoading
+        response.complete(Unit)
+        joinAll(first, second)
+
+        assertEquals(1, fetchCountWhileFirstRunning)
+        assertEquals(true, stillLoading)
+        assertEquals(4, board.state.value.departures.size)
     }
 }

@@ -11,17 +11,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.runtime.LaunchedEffect
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import java.time.LocalDateTime
@@ -44,7 +47,7 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 val lifecycle = LocalLifecycleOwner.current.lifecycle
-                LaunchedEffect(viewModel, lifecycle) { viewModel.refreshEvery30SecondsWhileStarted(lifecycle) }
+                LaunchedEffect(viewModel, lifecycle) { viewModel.autoRefreshWhileStarted(lifecycle) }
                 val state by viewModel.state.collectAsStateWithLifecycle()
                 DepartureBoardScreen(state, onRefresh = viewModel::refresh)
             }
@@ -59,10 +62,16 @@ class MainActivity : ComponentActivity() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DepartureBoardScreen(state: DepartureBoardState, onRefresh: () -> Unit) {
+    // 只有使用者下拉時才顯示下拉的轉圈；每 30 秒的自動更新不顯示。
+    var pulled by remember { mutableStateOf(false) }
+    LaunchedEffect(state.isLoading) { if (!state.isLoading) pulled = false }
     Scaffold { innerPadding ->
         PullToRefreshBox(
-            isRefreshing = state.isLoading,
-            onRefresh = onRefresh,
+            isRefreshing = pulled && state.isLoading,
+            onRefresh = {
+                pulled = true
+                onRefresh()
+            },
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),

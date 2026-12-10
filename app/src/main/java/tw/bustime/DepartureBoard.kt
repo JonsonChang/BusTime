@@ -4,6 +4,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
@@ -83,9 +84,21 @@ class DepartureBoard(
 ) {
     private val _state = MutableStateFlow(DepartureBoardState())
     val state: StateFlow<DepartureBoardState> = _state
+    private val refreshing = Mutex()
 
+    /** 更新看板；已有更新進行中時直接略過，避免較舊的結果蓋掉較新的結果。 */
     suspend fun refresh() {
-        _state.update { it.copy(isLoading = true) }
+        if (!refreshing.tryLock()) return
+        try {
+            _state.update { it.copy(isLoading = true) }
+            loadDepartures()
+        } finally {
+            _state.update { it.copy(isLoading = false) }
+            refreshing.unlock()
+        }
+    }
+
+    private suspend fun loadDepartures() {
         val now = clock.now()
         val departures = WATCHED_ROUTES
             .map { routeNumber -> fetchDeparture(routeNumber, now) }
@@ -99,7 +112,7 @@ class DepartureBoard(
             )
         _state.value = if (departures.all { it.kind == DepartureKind.FetchFailed }) {
             // 全部失敗：保留上一次成功的看板與資料時間，只標示更新失敗。
-            _state.value.copy(lastRefreshFailed = true, isLoading = false)
+            _state.value.copy(lastRefreshFailed = true)
         } else {
             DepartureBoardState(departures = departures, dataTime = now)
         }
