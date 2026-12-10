@@ -59,11 +59,20 @@ private fun DepartureBoardScreen(state: DepartureBoardState) {
         ) {
             state.fastest?.let { FastestDeparture(it) }
             state.departures.forEach { departure ->
-                Text(
-                    text = listOfNotNull(departure.routeNumber, departure.timeText(), departure.busPlate, departure.kindText())
-                        .joinToString("　"),
-                    style = MaterialTheme.typography.titleLarge,
-                )
+                if (departure.kind == DepartureKind.NoDeparture) {
+                    // 無發車時間：顯示原因，以灰色低調呈現。
+                    Text(
+                        text = "${departure.routeNumber}　${departure.noDepartureReason?.text()}",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                    )
+                } else {
+                    Text(
+                        text = listOfNotNull(departure.routeNumber, departure.timeText(), departure.busPlate, departure.kindText())
+                            .joinToString("　"),
+                        style = MaterialTheme.typography.titleLarge,
+                    )
+                }
             }
         }
     }
@@ -90,9 +99,18 @@ private val HOUR_MINUTE: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm"
 private fun Departure.timeText(): String = when (kind) {
     DepartureKind.Realtime -> if (isDepartingSoon) "即將發車" else "$minutes 分"
     DepartureKind.Scheduled -> "${scheduledTime?.format(HOUR_MINUTE)}（$minutes 分）"
+    DepartureKind.NoDeparture -> noDepartureReason?.text().orEmpty()
 }
 
 private fun Departure.kindText(): String = when (kind) {
     DepartureKind.Realtime -> "即時"
     DepartureKind.Scheduled -> "班表"
+    DepartureKind.NoDeparture -> "無發車時間"
+}
+
+private fun NoDepartureReason.text(): String = when (this) {
+    NoDepartureReason.NotOperatingToday -> "今日未營運"
+    NoDepartureReason.LastBusDeparted -> "末班駛離"
+    NoDepartureReason.Detoured -> "改道不停靠"
+    NoDepartureReason.NotYetDeparted -> "未發車"
 }

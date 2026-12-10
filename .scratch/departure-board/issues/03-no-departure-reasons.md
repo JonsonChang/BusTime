@@ -4,10 +4,23 @@
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
-- [ ] 判定順序：`isOperationDay == false` → 今日未營運；`isSuspended` → 末班駛離；`isConstruction || isEvent` → 改道不停靠；`etas` 為空且 `comeTime == ""` → 未發車
-- [ ] 無發車時間的路線排在所有有發車時間的路線後面，彼此之間依路線號碼排序
-- [ ] 測試：`fixtures/route-716.json` 判定為末班駛離，且排在最後
-- [ ] 測試：用改寫過的 fixture 或 inline JSON，涵蓋其餘三種原因，以及多個條件同時成立時的優先順序
-- [ ] 畫面上，這類路線顯示原因文字，以灰色或低調的樣式呈現
+- [x] 判定順序：`isOperationDay == false` → 今日未營運；`isSuspended` → 末班駛離；`isConstruction || isEvent` → 改道不停靠；`etas` 為空且 `comeTime == ""` → 未發車
+- [x] 無發車時間的路線排在所有有發車時間的路線後面，彼此之間依路線號碼排序
+- [x] 測試：`fixtures/route-716.json` 判定為末班駛離，且排在最後
+- [x] 測試：用改寫過的 fixture 或 inline JSON，涵蓋其餘三種原因，以及多個條件同時成立時的優先順序
+- [x] 畫面上，這類路線顯示原因文字，以灰色或低調的樣式呈現
+
+## Comments
+
+**2026-12-10（實作）**
+
+- `DepartureKind` 新增 `NoDeparture`，新增 `NoDepartureReason`（`NotOperatingToday` 今日未營運、`LastBusDeparted` 末班駛離、`Detoured` 改道不停靠、`NotYetDeparted` 未發車）；`Departure.minutes` 改為可為 null（無發車時間時為 null），新增 `noDepartureReason`。04 的「抓取失敗」可以再加一個 `DepartureKind`，同樣 `minutes = null`，排序會自動放到最後。
+- 判定順序照 spec：`isOperationDay == false` → `isSuspended` → `isConstruction || isEvent` → `etas` 不為空時為即時發車時間 → `comeTime` 為 HH:mm 時為班表發車時間 → 其他為未發車。fixture 沒有 `isConstruction`／`isEvent` 欄位，缺欄位視為 false。
+- 與 spec 的差異：spec 的規則 4 只寫「`etas` 為空且 `comeTime == ""` → 未發車」，規則 6 假設 `comeTime` 一定是 HH:mm。實作把「`etas` 為空且 `comeTime` 不是 HH:mm」（例如「進站中」）也判定為未發車，依據 user story 14「還沒有任何時間資料的路線顯示未發車」，避免那條路線從清單消失或閃退。
+- 排序：有發車時間的列在前（規則同 02），無發車時間的列在後並依路線號碼排序。`DepartureBoardState.fastest` 改為只從有發車時間的列挑選，四條都無發車時間時為 null（02 留下的待辦）。
+- 畫面：無發車時間的列顯示「路線號碼　原因」，以灰色半透明呈現。已 build，但沒有在實機上看過樣式。
+- 新增 9 個 JVM 單元測試（共 21 個），並更新 02 的兩個整串排序斷言，把 716 放在最後。測試涵蓋：716 fixture 為末班駛離且排在最後；今日未營運；`isConstruction`／`isEvent` 即使有 `etas` 也是改道不停靠；`comeTime` 為空、以及不是 HH:mm 時都是未發車；多條件同時成立時的優先順序；多條無發車時間依路線號碼排序；四條都無發車時間時沒有最快一班。
+- 以 mutation 確認測試會抓到這些錯誤：對調「今日未營運／末班駛離」、對調「末班駛離／改道不停靠」、拿掉「無發車時間排最後」。
+- `./gradlew :app:testDebugUnitTest` 與 `:app:assembleDebug` 皆通過。`adb devices` 沒有連接任何裝置，實機未驗證，狀態設為 `ready-for-human`。

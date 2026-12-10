@@ -39,6 +39,12 @@ class DepartureBoardTest {
         return json.replace(estimate, rewritten)
     }
 
+    private fun String.notOperatingToday() = replace(""""isOperationDay":true""", """"isOperationDay":false""")
+
+    /** 在 estimate 加上 fixture 裡沒有的布林欄位（例如 isConstruction、isEvent）。 */
+    private fun String.with(field: String, value: Boolean) =
+        replace(""""isSuspended":""", """"$field":$value,"isSuspended":""")
+
     private fun route713WithEtas(towardBade: Boolean, etas: String): String =
         withYongningEstimate("713", towardBade) { it.replace(Regex(""""etas":\[.*]"""), """"etas":$etas""") }
 
@@ -151,7 +157,12 @@ class DepartureBoardTest {
         board.refresh()
 
         assertEquals(
-            listOf("715" to DepartureKind.Realtime, "717" to DepartureKind.Realtime, "713" to DepartureKind.Scheduled),
+            listOf(
+                "715" to DepartureKind.Realtime,
+                "717" to DepartureKind.Realtime,
+                "713" to DepartureKind.Scheduled,
+                "716" to DepartureKind.NoDeparture,
+            ),
             board.state.value.departures.map { it.routeNumber to it.kind },
         )
     }
@@ -165,7 +176,7 @@ class DepartureBoardTest {
 
         board.refresh()
 
-        assertEquals(listOf("713", "715", "717"), board.state.value.departures.map { it.routeNumber })
+        assertEquals(listOf("713", "715", "717", "716"), board.state.value.departures.map { it.routeNumber })
     }
 
     @Test
@@ -211,5 +222,114 @@ class DepartureBoardTest {
         board.refresh()
 
         assertEquals(71, board.departureOf("717").minutes)
+    }
+
+    @Test
+    fun `716 末班駛離是無發車時間，排在所有有發車時間的路線之後`() = runBlocking {
+        val board = board()
+
+        board.refresh()
+
+        assertEquals(listOf("715", "713", "717", "716"), board.state.value.departures.map { it.routeNumber })
+        assertEquals(
+            Departure(
+                routeNumber = "716",
+                kind = DepartureKind.NoDeparture,
+                minutes = null,
+                busPlate = null,
+                noDepartureReason = NoDepartureReason.LastBusDeparted,
+            ),
+            board.departureOf("716"),
+        )
+    }
+
+    @Test
+    fun `isOperationDay 為 false 時是今日未營運`() = runBlocking {
+        val board = board(mapOf("713" to withYongningEstimate("713") { it.notOperatingToday() }))
+
+        board.refresh()
+
+        assertEquals(NoDepartureReason.NotOperatingToday, board.departureOf("713").noDepartureReason)
+    }
+
+    @Test
+    fun `isConstruction 或 isEvent 為 true 時是改道不停靠，即使有 etas`() = runBlocking {
+        val board = board(
+            mapOf(
+                "713" to withYongningEstimate("713") { it.with("isConstruction", true) },
+                "715" to withYongningEstimate("715") { it.with("isEvent", true) },
+            ),
+        )
+
+        board.refresh()
+
+        assertEquals(NoDepartureReason.Detoured, board.departureOf("713").noDepartureReason)
+        assertEquals(NoDepartureReason.Detoured, board.departureOf("715").noDepartureReason)
+    }
+
+    @Test
+    fun `etas 為空且 comeTime 為空字串時是未發車`() = runBlocking {
+        val board = board(mapOf("717" to route717ScheduledAt("")))
+
+        board.refresh()
+
+        assertEquals(NoDepartureReason.NotYetDeparted, board.departureOf("717").noDepartureReason)
+    }
+
+    @Test
+    fun `etas 為空且 comeTime 不是 HH點mm 時也是未發車，不會從清單消失`() = runBlocking {
+        val board = board(mapOf("717" to route717ScheduledAt("\u9032\u7ad9\u4e2d")))
+
+        board.refresh()
+
+        assertEquals(NoDepartureReason.NotYetDeparted, board.departureOf("717").noDepartureReason)
+    }
+
+    @Test
+    fun `多個條件同時成立時依判定順序：今日未營運優先於末班駛離，末班駛離優先於改道不停靠`() = runBlocking {
+        val board = board(
+            mapOf(
+                // 716 本身 isSuspended
+                "716" to withYongningEstimate("716") { it.notOperatingToday().with("isConstruction", true) },
+                "717" to withYongningEstimate("717") {
+                    it.replace(""""isSuspended":false""", """"isSuspended":true""").with("isEvent", true)
+                },
+            ),
+        )
+
+        board.refresh()
+
+        assertEquals(NoDepartureReason.NotOperatingToday, board.departureOf("716").noDepartureReason)
+        assertEquals(NoDepartureReason.LastBusDeparted, board.departureOf("717").noDepartureReason)
+    }
+
+    @Test
+    fun `多條無發車時間的路線排在有發車時間的路線之後，彼此依路線號碼排序`() = runBlocking {
+        val board = board(
+            mapOf(
+                "713" to withYongningEstimate("713") { it.notOperatingToday() },
+                "715" to withYongningEstimate("715") { it.with("isEvent", true) },
+            ),
+        )
+
+        board.refresh()
+
+        assertEquals(listOf("717", "713", "715", "716"), board.state.value.departures.map { it.routeNumber })
+    }
+
+    @Test
+    fun `四條路線都無發車時間時沒有最快一班`() = runBlocking {
+        val board = board(
+            mapOf(
+                "713" to withYongningEstimate("713") { it.notOperatingToday() },
+                "715" to withYongningEstimate("715") { it.notOperatingToday() },
+                "717" to withYongningEstimate("717") { it.notOperatingToday() },
+            ),
+        )
+
+        board.refresh()
+
+        assertEquals(4, board.state.value.departures.size)
+        assertEquals(null, board.state.value.fastest)
     }
 }
