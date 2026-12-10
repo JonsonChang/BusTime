@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 啟動視窗底色與 Compose 色票的 background 一致，避免開啟時閃色。 -->
+    <style name="Theme.BusTime" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/window_background</item>
+    </style>
+</resources>
