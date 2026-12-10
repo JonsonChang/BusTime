@@ -11,6 +11,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import java.time.Duration
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.temporal.ChronoUnit
 
 /** 路線資料來源：輸入路線號碼，回傳 ebus `route(xno)` 查詢的原始 JSON。 */
 fun interface RouteDataSource {
@@ -61,7 +62,13 @@ class DepartureBoard(
         val now = clock.now()
         val departures = WATCHED_ROUTES
             .mapNotNull { routeNumber -> departureOf(routeNumber, routeDataSource.fetch(routeNumber), now) }
-            .sortedWith(compareBy<Departure>({ it.minutes }, { it.kind }, { it.routeNumber }))
+            .sortedWith(
+                compareBy<Departure>(
+                    { it.minutes },
+                    { it.kind != DepartureKind.Realtime }, // 分鐘數相同時即時排在班表前面
+                    { it.routeNumber },
+                ),
+            )
         _state.value = DepartureBoardState(departures = departures, dataTime = now)
     }
 
@@ -95,13 +102,14 @@ class DepartureBoard(
     }
 
     private fun scheduledTimeOf(comeTime: String): LocalTime? =
-        if (SCHEDULED_TIME.matches(comeTime)) LocalTime.parse(comeTime) else null
+        if (SCHEDULED_TIME_FORMAT.matches(comeTime)) LocalTime.parse(comeTime) else null
 
     /** 表定時刻比現在早超過 12 小時就視為隔天（跨午夜）；只早一點點就當作 0 分（表定已過）。 */
     private fun minutesUntil(scheduledTime: LocalTime, now: LocalDateTime): Int {
-        val today = now.toLocalDate().atTime(scheduledTime)
-        val departure = if (today.isBefore(now.minusHours(12))) today.plusDays(1) else today
-        return Duration.between(now, departure).toMinutes().toInt().coerceAtLeast(0)
+        val thisMinute = now.truncatedTo(ChronoUnit.MINUTES)
+        val today = thisMinute.toLocalDate().atTime(scheduledTime)
+        val departure = if (today.isBefore(thisMinute.minusHours(12))) today.plusDays(1) else today
+        return Duration.between(thisMinute, departure).toMinutes().toInt().coerceAtLeast(0)
     }
 
     private fun JsonObject.obj(key: String): JsonObject = this[key]!!.jsonObject
@@ -111,7 +119,7 @@ class DepartureBoard(
         /** 關注路線。 */
         val WATCHED_ROUTES = listOf("713", "715", "716", "717")
         /** 班表發車時間的 `comeTime` 格式 HH:mm。 */
-        val SCHEDULED_TIME = Regex("""\d{2}:\d{2}""")
+        val SCHEDULED_TIME_FORMAT = Regex("""\d{2}:\d{2}""")
         /** 即時發車時間少於這個分鐘數時標示即將發車。 */
         const val DEPARTING_SOON_MINUTES = 3
         /** 永寧轉運站的 station id。 */

@@ -203,4 +203,13 @@ class DepartureBoardTest {
             board.state.value.fastest,
         )
     }
+
+    @Test
+    fun `班表發車時間以分鐘為單位換算，不受現在時刻的秒數影響`() = runBlocking {
+        val board = board(now = LocalDateTime.of(2026, 12, 10, 22, 0, 30))
+
+        board.refresh()
+
+        assertEquals(71, board.departureOf("717").minutes)
+    }
 }

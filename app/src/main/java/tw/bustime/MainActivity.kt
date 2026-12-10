@@ -60,7 +60,8 @@ private fun DepartureBoardScreen(state: DepartureBoardState) {
             state.fastest?.let { FastestDeparture(it) }
             state.departures.forEach { departure ->
                 Text(
-                    text = listOf(departure.routeNumber, departure.timeText(), departure.kindText()).joinToString("　"),
+                    text = listOfNotNull(departure.routeNumber, departure.timeText(), departure.busPlate, departure.kindText())
+                        .joinToString("　"),
                     style = MaterialTheme.typography.titleLarge,
                 )
             }
