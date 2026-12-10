@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -18,6 +19,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 class MainActivity : ComponentActivity() {
 
@@ -53,17 +55,43 @@ private fun DepartureBoardScreen(state: DepartureBoardState) {
                 .fillMaxSize()
                 .padding(innerPadding)
                 .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            state.fastest?.let { FastestDeparture(it) }
             state.departures.forEach { departure ->
                 Text(
-                    text = departure.displayText(),
-                    style = MaterialTheme.typography.headlineMedium,
+                    text = listOf(departure.routeNumber, departure.timeText(), departure.kindText()).joinToString("　"),
+                    style = MaterialTheme.typography.titleLarge,
                 )
             }
         }
     }
 }
 
-private fun Departure.displayText(): String = when (kind) {
-    DepartureKind.Realtime -> listOf(routeNumber, "$minutes 分", busPlate, "即時").joinToString("　")
+/** 最快一班放大顯示，有車牌時一起顯示。 */
+@Composable
+private fun FastestDeparture(departure: Departure) {
+    Column(modifier = Modifier.padding(bottom = 16.dp)) {
+        Text(text = "最快一班", style = MaterialTheme.typography.labelLarge)
+        Text(
+            text = "${departure.routeNumber}　${departure.timeText()}",
+            style = MaterialTheme.typography.displayMedium,
+        )
+        Text(
+            text = listOfNotNull(departure.busPlate, departure.kindText()).joinToString("　"),
+            style = MaterialTheme.typography.titleLarge,
+        )
+    }
+}
+
+private val HOUR_MINUTE: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+
+private fun Departure.timeText(): String = when (kind) {
+    DepartureKind.Realtime -> if (isDepartingSoon) "即將發車" else "$minutes 分"
+    DepartureKind.Scheduled -> "${scheduledTime?.format(HOUR_MINUTE)}（$minutes 分）"
+}
+
+private fun Departure.kindText(): String = when (kind) {
+    DepartureKind.Realtime -> "即時"
+    DepartureKind.Scheduled -> "班表"
 }
