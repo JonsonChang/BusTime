@@ -20,8 +20,9 @@ class DepartureBoardTest {
         clock = { tenPm },
     )
 
-    /** 把 fixture 中永寧轉運站某方向那一筆的 `etas` 換成指定內容。 */
-    private fun route713WithEtas(goBack: Int, etas: String): String {
+    /** 把 fixture 中永寧轉運站往八德方向（或另一方向）那一筆的 `etas` 換成指定內容。 */
+    private fun route713WithEtas(towardBade: Boolean, etas: String): String {
+        val goBack = if (towardBade) 2 else 1
         val original = """{"id":9566,"goBack":$goBack,"comeTime":"9\u5206","isSuspended":false,"isOperationDay":true,"etas":[{"busId":"FAB-328","etaTime":9,"isLast":false}]}"""
         val json = fixture("713")
         check(original in json) { "fixture changed" }
@@ -45,7 +46,7 @@ class DepartureBoardTest {
 
     @Test
     fun `只取往八德方向那一筆，不取另一方向`() = runBlocking {
-        val board = board(route713WithEtas(goBack = 1, etas = """[{"busId":"AAA-111","etaTime":2,"isLast":false}]"""))
+        val board = board(route713WithEtas(towardBade = false, etas = """[{"busId":"AAA-111","etaTime":2,"isLast":false}]"""))
 
         board.refresh()
 
@@ -59,7 +60,7 @@ class DepartureBoardTest {
     fun `有多筆 etas 時即時發車時間取最小的 etaTime，車牌取同一筆`() = runBlocking {
         val board = board(
             route713WithEtas(
-                goBack = 2,
+                towardBade = true,
                 etas = """[{"busId":"BBB-222","etaTime":25,"isLast":false},{"busId":"CCC-333","etaTime":12,"isLast":false},{"busId":"DDD-444","etaTime":40,"isLast":true}]""",
             ),
         )

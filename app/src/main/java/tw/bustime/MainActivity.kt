@@ -65,5 +65,5 @@ private fun DepartureBoardScreen(state: DepartureBoardState) {
 }
 
 private fun Departure.displayText(): String = when (kind) {
-    DepartureKind.Realtime -> listOfNotNull(routeNumber, "$minutes 分", busPlate, "即時").joinToString("　")
+    DepartureKind.Realtime -> listOf(routeNumber, "$minutes 分", busPlate, "即時").joinToString("　")
 }

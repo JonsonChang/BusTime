@@ -24,3 +24,9 @@
 - `./gradlew :app:testDebugUnitTest` 與 `:app:assembleDebug` 皆通過，APK 在 `app/build/outputs/apk/debug/app-debug.apk`。
 - 實機驗證未完成：`adb devices` 沒有連接任何裝置，最後一項保持未勾選，狀態改為 `ready-for-human`，需要人工安裝到手機確認。
 - 已知未處理（留給後續票）：更新失敗時 `refresh()` 會丟出例外，目前 ViewModel 沒有攔截，網路失敗會讓 app 閃退（04 處理）；只在開啟時更新一次，沒有 30 秒自動更新與下拉更新（04）；`etas` 為空等其他判定分支未處理（02、03）。
+
+**2026-12-10（code review，範圍 `f68b345..4520501`）**
+
+- 已修正：變數 `nextEta` 改名為 `nextDeparture`、測試 helper 參數 `goBack` 改為 `towardBade`，依 `GLOSSARY.md` 避免使用 ETA／goBack；`Departure.busPlate` 改為非 null，移除多餘的 `listOfNotNull`（即時發車時間一定有車牌，班表的情況留給 02 再決定）。修正後 4 個單元測試與 `assembleDebug` 皆通過。
+- 不修正，留給後續票：fetch 失敗或找不到站點、`etas` 為空時 `refresh()` 會丟例外，ViewModel 未攔截會閃退（03、04）；更新由 ViewModel `init` 觸發，尚未依 lifecycle STARTED 每 30 秒更新（04）；「N 分」格式化在 UI，02 加入「即將發車」時應由看板狀態提供判定，不要放在 UI。
+- 判定非問題：畫面文字順序「713　9 分　FAB-328　即時」與本票範例一致。

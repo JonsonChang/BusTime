@@ -26,7 +26,7 @@ data class Departure(
     val routeNumber: String,
     val kind: DepartureKind,
     val minutes: Int,
-    val busPlate: String?,
+    val busPlate: String,
 )
 
 data class DepartureBoardState(
@@ -52,14 +52,14 @@ class DepartureBoard(
             .obj("data").obj("route").obj("estimateTimes")["edges"]!!.jsonArray
             .map { it.jsonObject.obj("node") }
             .first { it.int("id") == YONGNING_STATION_ID && it.int("goBack") == TOWARD_BADE }
-        val nextEta = estimate["etas"]!!.jsonArray
+        val nextDeparture = estimate["etas"]!!.jsonArray
             .map { it.jsonObject }
             .minBy { it.int("etaTime") }
         return Departure(
             routeNumber = routeNumber,
             kind = DepartureKind.Realtime,
-            minutes = nextEta.int("etaTime"),
-            busPlate = nextEta["busId"]!!.jsonPrimitive.content,
+            minutes = nextDeparture.int("etaTime"),
+            busPlate = nextDeparture["busId"]!!.jsonPrimitive.content,
         )
     }
 
