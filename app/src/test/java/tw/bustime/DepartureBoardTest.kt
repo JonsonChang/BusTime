@@ -87,7 +87,7 @@ class DepartureBoardTest {
     }
 
     @Test
-    fun `22 點時所有列依發車時間排序：715 即時 5 分、713 即時 9 分、715 推估 24 分、717 班表 23點11 共 71 分、716 末班駛離`() = runBlocking {
+    fun `22 點時所有列依發車時間排序：715 即時 5 分、713 即時 9 分、715 推估 29 分、717 班表 23點11 共 71 分、716 末班駛離`() = runBlocking {
         val board = board()
 
         board.refresh()
@@ -96,8 +96,8 @@ class DepartureBoardTest {
             listOf(
                 Departure(routeNumber = "715", kind = DepartureKind.Realtime, minutes = 5, busPlate = "KKA-5206"),
                 Departure(routeNumber = "713", kind = DepartureKind.Realtime, minutes = 9, busPlate = "FAB-328"),
-                // 八德轉運站往永寧方向的 KKB-2658 即時 5 分 + 行駛 19 分
-                Departure(routeNumber = "715", kind = DepartureKind.Estimated, minutes = 24, busPlate = "KKB-2658"),
+                // 八德轉運站往永寧方向的 KKB-2658 即時 5 分 + 行駛 24 分
+                Departure(routeNumber = "715", kind = DepartureKind.Estimated, minutes = 29, busPlate = "KKB-2658"),
                 Departure(
                     routeNumber = "717",
                     kind = DepartureKind.Scheduled,
@@ -166,10 +166,10 @@ class DepartureBoardTest {
 
     @Test
     fun `推估發車時間和即時發車時間分鐘數相同時，即時排在前面`() = runBlocking {
-        val route717Realtime24 = withYongningEstimate("717") {
-            it.replace(""""etas":[]""", """"etas":[{"busId":"EEE-555","etaTime":24,"isLast":false}]""")
+        val route717Realtime29 = withYongningEstimate("717") {
+            it.replace(""""etas":[]""", """"etas":[{"busId":"EEE-555","etaTime":29,"isLast":false}]""")
         }
-        val board = board(mapOf("717" to route717Realtime24))
+        val board = board(mapOf("717" to route717Realtime29))
 
         board.refresh()
 
@@ -177,8 +177,8 @@ class DepartureBoardTest {
             listOf(
                 Triple("715", DepartureKind.Realtime, 5),
                 Triple("713", DepartureKind.Realtime, 9),
-                Triple("717", DepartureKind.Realtime, 24),
-                Triple("715", DepartureKind.Estimated, 24),
+                Triple("717", DepartureKind.Realtime, 29),
+                Triple("715", DepartureKind.Estimated, 29),
                 Triple("716", DepartureKind.NoDeparture, null),
             ),
             board.state.value.departures.map { Triple(it.routeNumber, it.kind, it.minutes) },
@@ -325,7 +325,7 @@ class DepartureBoardTest {
         assertEquals(
             listOf(
                 Triple("715", DepartureKind.Realtime, 5),
-                Triple("715", DepartureKind.Estimated, 24),
+                Triple("715", DepartureKind.Estimated, 29),
                 Triple("713", DepartureKind.Realtime, 30),
                 Triple("717", DepartureKind.Scheduled, 71),
                 Triple("716", DepartureKind.NoDeparture, null),

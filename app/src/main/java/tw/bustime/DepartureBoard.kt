@@ -241,6 +241,6 @@ class DepartureBoard(
         /** 往永寧方向的 goBack 值。 */
         const val TOWARD_YONGNING = 1
         /** 八德轉運站到永寧轉運站的行駛分鐘數，四條關注路線共用；暫定值，待量測。 */
-        const val BADE_TO_YONGNING_MINUTES = 19
+        const val BADE_TO_YONGNING_MINUTES = 24
     }
 }
