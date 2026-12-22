@@ -280,12 +280,13 @@ private fun TimeText(departure: Departure, large: Boolean) {
     }
 }
 
-/** 「即時」用主色、「班表」用中性色；無發車時間與抓取失敗不顯示。 */
+/** 「即時」用主色、「班表」用中性色、「推估」用第三色；無發車時間與抓取失敗不顯示。 */
 @Composable
 private fun KindChip(departure: Departure) {
     when (departure.kind) {
         DepartureKind.Realtime -> Pill("即時", MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary)
         DepartureKind.Scheduled -> Pill("班表", MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
+        DepartureKind.Estimated -> Pill("推估", MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer)
         DepartureKind.NoDeparture, DepartureKind.FetchFailed -> Unit
     }
 }
@@ -308,12 +309,13 @@ private val HOUR_MINUTE_SECOND: DateTimeFormatter = DateTimeFormatter.ofPattern(
 private fun Departure.mainTimeText(): String? = when (kind) {
     DepartureKind.Realtime -> if (isDepartingSoon) "即將發車" else "$minutes"
     DepartureKind.Scheduled -> scheduledTime?.format(HOUR_MINUTE)
+    DepartureKind.Estimated -> "$minutes"
     DepartureKind.NoDeparture -> noDepartureReason?.text()
     DepartureKind.FetchFailed -> "更新失敗"
 }
 
 private fun Departure.timeUnit(): String? =
-    if (kind == DepartureKind.Realtime && !isDepartingSoon) "分" else null
+    if ((kind == DepartureKind.Realtime || kind == DepartureKind.Estimated) && !isDepartingSoon) "分" else null
 
 private fun Departure.timeNote(): String? =
     if (kind == DepartureKind.Scheduled) (if (isScheduledTimePassed) "表定已過" else "$minutes 分") else null

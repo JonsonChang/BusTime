@@ -33,8 +33,13 @@ class DepartureBoardTest {
         clock = { now },
     )
 
-    private fun DepartureBoard.departureOf(routeNumber: String): Departure =
-        state.value.departures.single { it.routeNumber == routeNumber }
+    /** 某條路線的下一班那一列（不是推估列）。 */
+    private fun DepartureBoard.nextDepartureOf(routeNumber: String): Departure =
+        state.value.departures.single { it.routeNumber == routeNumber && it.kind != DepartureKind.Estimated }
+
+    /** 某條路線的再下一班那一列；沒有時為 null。 */
+    private fun DepartureBoard.secondDepartureOf(routeNumber: String): Departure? =
+        state.value.departures.singleOrNull { it.routeNumber == routeNumber && it.kind == DepartureKind.Estimated }
 
     /** 改寫 fixture 中永寧轉運站往八德方向（或另一方向）那一筆 estimate 的 JSON。 */
     private fun withYongningEstimate(
@@ -46,6 +51,14 @@ class DepartureBoardTest {
         val json = fixture(routeNumber)
         val estimate = Regex("""\{"id":9566,"goBack":$goBack,[^\]]*]""").find(json)!!.value
         val rewritten = rewrite(estimate)
+        check(rewritten != estimate) { "rewrite did not change the estimate" }
+        return json.replace(estimate, rewritten)
+    }
+
+    /** 改寫 fixture 中八德轉運站往永寧方向那一筆 estimate 的 etas。 */
+    private fun withBadeTowardYongningEtas(routeNumber: String, etas: String, json: String = fixture(routeNumber)): String {
+        val estimate = Regex("""\{"id":60008,"goBack":1,[^\]]*]""").find(json)!!.value
+        val rewritten = estimate.replace(Regex(""""etas":\[.*]"""), """"etas":$etas""")
         check(rewritten != estimate) { "rewrite did not change the estimate" }
         return json.replace(estimate, rewritten)
     }
@@ -70,12 +83,12 @@ class DepartureBoardTest {
 
         assertEquals(
             Departure(routeNumber = "713", kind = DepartureKind.Realtime, minutes = 9, busPlate = "FAB-328"),
-            board.departureOf("713"),
+            board.nextDepartureOf("713"),
         )
     }
 
     @Test
-    fun `22 點時四條關注路線依發車時間排序：715 即時 5 分、713 即時 9 分、717 班表 23點11 共 71 分`() = runBlocking {
+    fun `22 點時所有列依發車時間排序：715 即時 5 分、713 即時 9 分、715 推估 24 分、717 班表 23點11 共 71 分、716 末班駛離`() = runBlocking {
         val board = board()
 
         board.refresh()
@@ -84,6 +97,8 @@ class DepartureBoardTest {
             listOf(
                 Departure(routeNumber = "715", kind = DepartureKind.Realtime, minutes = 5, busPlate = "KKA-5206"),
                 Departure(routeNumber = "713", kind = DepartureKind.Realtime, minutes = 9, busPlate = "FAB-328"),
+                // 八德轉運站往永寧方向的 KKB-2658 即時 5 分 + 行駛 19 分
+                Departure(routeNumber = "715", kind = DepartureKind.Estimated, minutes = 24, busPlate = "KKB-2658"),
                 Departure(
                     routeNumber = "717",
                     kind = DepartureKind.Scheduled,
@@ -91,8 +106,56 @@ class DepartureBoardTest {
                     busPlate = null,
                     scheduledTime = LocalTime.of(23, 11),
                 ),
+                Departure(
+                    routeNumber = "716",
+                    kind = DepartureKind.NoDeparture,
+                    minutes = null,
+                    busPlate = null,
+                    noDepartureReason = NoDepartureReason.LastBusDeparted,
+                ),
             ),
-            board.state.value.departures.take(3),
+            board.state.value.departures,
+        )
+    }
+
+    @Test
+    fun `下一班是班表發車時間時，即使八德轉運站有即時車也沒有再下一班`() = runBlocking {
+        val board = board(mapOf("717" to withBadeTowardYongningEtas("717", """[{"busId":"KKA-9999","etaTime":10,"isLast":false}]""")))
+
+        board.refresh()
+
+        assertEquals(DepartureKind.Scheduled, board.nextDepartureOf("717").kind)
+        assertEquals(null, board.secondDepartureOf("717"))
+    }
+
+    @Test
+    fun `八德轉運站那台車和下一班同車牌時沒有再下一班`() = runBlocking {
+        val board = board(mapOf("715" to withBadeTowardYongningEtas("715", """[{"busId":"KKA-5206","etaTime":3,"isLast":false}]""")))
+
+        board.refresh()
+
+        assertEquals("KKA-5206", board.nextDepartureOf("715").busPlate)
+        assertEquals(null, board.secondDepartureOf("715"))
+    }
+
+    @Test
+    fun `推估發車時間和即時發車時間分鐘數相同時，即時排在前面`() = runBlocking {
+        val route717Realtime24 = withYongningEstimate("717") {
+            it.replace(""""etas":[]""", """"etas":[{"busId":"EEE-555","etaTime":24,"isLast":false}]""")
+        }
+        val board = board(mapOf("717" to route717Realtime24))
+
+        board.refresh()
+
+        assertEquals(
+            listOf(
+                Triple("715", DepartureKind.Realtime, 5),
+                Triple("713", DepartureKind.Realtime, 9),
+                Triple("717", DepartureKind.Realtime, 24),
+                Triple("715", DepartureKind.Estimated, 24),
+                Triple("716", DepartureKind.NoDeparture, null),
+            ),
+            board.state.value.departures.map { Triple(it.routeNumber, it.kind, it.minutes) },
         )
     }
 
@@ -104,7 +167,7 @@ class DepartureBoardTest {
 
         assertEquals(
             Departure(routeNumber = "713", kind = DepartureKind.Realtime, minutes = 9, busPlate = "FAB-328"),
-            board.departureOf("713"),
+            board.nextDepartureOf("713"),
         )
     }
 
@@ -123,7 +186,7 @@ class DepartureBoardTest {
 
         assertEquals(
             Departure(routeNumber = "713", kind = DepartureKind.Realtime, minutes = 12, busPlate = "CCC-333"),
-            board.departureOf("713"),
+            board.nextDepartureOf("713"),
         )
     }
 
@@ -142,7 +205,7 @@ class DepartureBoardTest {
 
         board.refresh()
 
-        assertEquals(20, board.departureOf("717").minutes)
+        assertEquals(20, board.nextDepartureOf("717").minutes)
     }
 
     @Test
@@ -151,7 +214,7 @@ class DepartureBoardTest {
 
         board.refresh()
 
-        assertEquals(0, board.departureOf("717").minutes)
+        assertEquals(0, board.nextDepartureOf("717").minutes)
     }
 
     @Test
@@ -170,6 +233,7 @@ class DepartureBoardTest {
         assertEquals(
             listOf(
                 "715" to DepartureKind.Realtime,
+                "715" to DepartureKind.Estimated,
                 "717" to DepartureKind.Realtime,
                 "713" to DepartureKind.Scheduled,
                 "716" to DepartureKind.NoDeparture,
@@ -187,7 +251,7 @@ class DepartureBoardTest {
 
         board.refresh()
 
-        assertEquals(listOf("713", "715", "717", "716"), board.state.value.departures.map { it.routeNumber })
+        assertEquals(listOf("713", "715", "715", "717", "716"), board.state.value.departures.map { it.routeNumber })
     }
 
     @Test
@@ -201,8 +265,8 @@ class DepartureBoardTest {
 
         board.refresh()
 
-        assertEquals(true, board.departureOf("713").isDepartingSoon)
-        assertEquals(false, board.departureOf("715").isDepartingSoon)
+        assertEquals(true, board.nextDepartureOf("713").isDepartingSoon)
+        assertEquals(false, board.nextDepartureOf("715").isDepartingSoon)
     }
 
     @Test
@@ -211,7 +275,7 @@ class DepartureBoardTest {
 
         board.refresh()
 
-        assertEquals(false, board.departureOf("717").isDepartingSoon)
+        assertEquals(false, board.nextDepartureOf("717").isDepartingSoon)
     }
 
     @Test
@@ -232,7 +296,7 @@ class DepartureBoardTest {
 
         board.refresh()
 
-        assertEquals(71, board.departureOf("717").minutes)
+        assertEquals(71, board.nextDepartureOf("717").minutes)
     }
 
     @Test
@@ -241,7 +305,7 @@ class DepartureBoardTest {
 
         board.refresh()
 
-        assertEquals(listOf("715", "713", "717", "716"), board.state.value.departures.map { it.routeNumber })
+        assertEquals(listOf("715", "713", "715", "717", "716"), board.state.value.departures.map { it.routeNumber })
         assertEquals(
             Departure(
                 routeNumber = "716",
@@ -250,7 +314,7 @@ class DepartureBoardTest {
                 busPlate = null,
                 noDepartureReason = NoDepartureReason.LastBusDeparted,
             ),
-            board.departureOf("716"),
+            board.nextDepartureOf("716"),
         )
     }
 
@@ -260,7 +324,7 @@ class DepartureBoardTest {
 
         board.refresh()
 
-        assertEquals(NoDepartureReason.NotOperatingToday, board.departureOf("713").noDepartureReason)
+        assertEquals(NoDepartureReason.NotOperatingToday, board.nextDepartureOf("713").noDepartureReason)
     }
 
     @Test
@@ -274,8 +338,8 @@ class DepartureBoardTest {
 
         board.refresh()
 
-        assertEquals(NoDepartureReason.Detoured, board.departureOf("713").noDepartureReason)
-        assertEquals(NoDepartureReason.Detoured, board.departureOf("715").noDepartureReason)
+        assertEquals(NoDepartureReason.Detoured, board.nextDepartureOf("713").noDepartureReason)
+        assertEquals(NoDepartureReason.Detoured, board.nextDepartureOf("715").noDepartureReason)
     }
 
     @Test
@@ -284,7 +348,7 @@ class DepartureBoardTest {
 
         board.refresh()
 
-        assertEquals(NoDepartureReason.NotYetDeparted, board.departureOf("717").noDepartureReason)
+        assertEquals(NoDepartureReason.NotYetDeparted, board.nextDepartureOf("717").noDepartureReason)
     }
 
     @Test
@@ -293,7 +357,7 @@ class DepartureBoardTest {
 
         board.refresh()
 
-        assertEquals(NoDepartureReason.NotYetDeparted, board.departureOf("717").noDepartureReason)
+        assertEquals(NoDepartureReason.NotYetDeparted, board.nextDepartureOf("717").noDepartureReason)
     }
 
     @Test
@@ -310,8 +374,8 @@ class DepartureBoardTest {
 
         board.refresh()
 
-        assertEquals(NoDepartureReason.NotOperatingToday, board.departureOf("716").noDepartureReason)
-        assertEquals(NoDepartureReason.LastBusDeparted, board.departureOf("717").noDepartureReason)
+        assertEquals(NoDepartureReason.NotOperatingToday, board.nextDepartureOf("716").noDepartureReason)
+        assertEquals(NoDepartureReason.LastBusDeparted, board.nextDepartureOf("717").noDepartureReason)
     }
 
     @Test
@@ -350,7 +414,7 @@ class DepartureBoardTest {
 
         board.refresh()
 
-        assertEquals(NoDepartureReason.Detoured, board.departureOf("717").noDepartureReason)
+        assertEquals(NoDepartureReason.Detoured, board.nextDepartureOf("717").noDepartureReason)
     }
 
     @Test
@@ -359,7 +423,7 @@ class DepartureBoardTest {
 
         board.refresh()
 
-        assertEquals(DepartureKind.Realtime, board.departureOf("713").kind)
+        assertEquals(DepartureKind.Realtime, board.nextDepartureOf("713").kind)
     }
 
     @Test
@@ -374,7 +438,7 @@ class DepartureBoardTest {
 
         board.refresh()
 
-        assertEquals(DepartureKind.Realtime, board.departureOf("713").kind)
+        assertEquals(DepartureKind.Realtime, board.nextDepartureOf("713").kind)
     }
 
     @Test
@@ -386,13 +450,14 @@ class DepartureBoardTest {
         assertEquals(
             listOf(
                 "715" to DepartureKind.Realtime,
+                "715" to DepartureKind.Estimated,
                 "717" to DepartureKind.Scheduled,
                 "713" to DepartureKind.FetchFailed,
                 "716" to DepartureKind.NoDeparture,
             ),
             board.state.value.departures.map { it.routeNumber to it.kind },
         )
-        assertEquals(null, board.departureOf("713").minutes)
+        assertEquals(null, board.nextDepartureOf("713").minutes)
         assertEquals(false, board.state.value.lastRefreshFailed)
         assertEquals(tenPm, board.state.value.dataTime)
     }
@@ -403,8 +468,8 @@ class DepartureBoardTest {
 
         board.refresh()
 
-        assertEquals(DepartureKind.FetchFailed, board.departureOf("715").kind)
-        assertEquals(DepartureKind.Realtime, board.departureOf("713").kind)
+        assertEquals(DepartureKind.FetchFailed, board.nextDepartureOf("715").kind)
+        assertEquals(DepartureKind.Realtime, board.nextDepartureOf("713").kind)
     }
 
     @Test
@@ -458,7 +523,7 @@ class DepartureBoardTest {
 
         assertEquals(false, board.state.value.lastRefreshFailed)
         assertEquals(tenPm, board.state.value.dataTime)
-        assertEquals(4, board.state.value.departures.size)
+        assertEquals(5, board.state.value.departures.size) // 四條路線，715 另有再下一班
     }
 
     @Test
@@ -520,7 +585,7 @@ class DepartureBoardTest {
 
         assertEquals(1, fetchCountWhileFirstRunning)
         assertEquals(true, stillLoading)
-        assertEquals(4, board.state.value.departures.size)
+        assertEquals(5, board.state.value.departures.size) // 四條路線，715 另有再下一班
     }
 
     @Test
@@ -529,7 +594,7 @@ class DepartureBoardTest {
 
         board.refresh()
 
-        assertEquals(DepartureKind.Realtime, board.departureOf("713").kind)
+        assertEquals(DepartureKind.Realtime, board.nextDepartureOf("713").kind)
     }
 
     @Test
@@ -542,9 +607,9 @@ class DepartureBoardTest {
         rightNow.refresh()
         later.refresh()
 
-        assertEquals(true, passed.departureOf("717").isScheduledTimePassed)
-        assertEquals(false, rightNow.departureOf("717").isScheduledTimePassed)
-        assertEquals(false, later.departureOf("717").isScheduledTimePassed)
+        assertEquals(true, passed.nextDepartureOf("717").isScheduledTimePassed)
+        assertEquals(false, rightNow.nextDepartureOf("717").isScheduledTimePassed)
+        assertEquals(false, later.nextDepartureOf("717").isScheduledTimePassed)
     }
 
     @Test

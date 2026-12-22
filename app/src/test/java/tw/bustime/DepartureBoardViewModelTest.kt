@@ -98,6 +98,6 @@ class DepartureBoardViewModelTest {
         runCurrent()
 
         assertEquals(1, refreshCount)
-        assertEquals(4, viewModel.state.value.departures.size)
+        assertEquals(5, viewModel.state.value.departures.size) // 四條路線，715 另有再下一班
     }
 }

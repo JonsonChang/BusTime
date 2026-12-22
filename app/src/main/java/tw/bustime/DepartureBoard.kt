@@ -33,6 +33,8 @@ enum class DepartureKind {
     Realtime,
     /** 班表發車時間 */
     Scheduled,
+    /** 推估發車時間：再下一班 */
+    Estimated,
     /** 無發車時間，原因見 [Departure.noDepartureReason] */
     NoDeparture,
     /** 抓取失敗：這條路線這次沒抓到或解析不了 */
@@ -56,9 +58,9 @@ data class Departure(
     val kind: DepartureKind,
     /** 距離現在幾分鐘；無發車時間或抓取失敗時為 null。 */
     val minutes: Int?,
-    /** 車牌；只有即時發車時間有車牌。 */
+    /** 車牌；只有即時發車時間和推估發車時間有車牌。 */
     val busPlate: String?,
-    /** 班表發車時間的表定時刻；即時發車時間為 null。 */
+    /** 班表發車時間的表定時刻；其他類型為 null。 */
     val scheduledTime: LocalTime? = null,
     /** 即將發車：即時發車時間少於 3 分鐘。 */
     val isDepartingSoon: Boolean = false,
@@ -104,12 +106,12 @@ class DepartureBoard(
     private suspend fun loadDepartures() {
         val now = clock.now()
         val departures = WATCHED_ROUTES
-            .map { routeNumber -> fetchDeparture(routeNumber, now) }
+            .flatMap { routeNumber -> fetchDepartures(routeNumber, now) }
             .sortedWith(
                 compareBy<Departure>(
                     { it.minutes == null }, // 無發車時間排在最後
                     { it.minutes },
-                    { it.kind != DepartureKind.Realtime }, // 分鐘數相同時即時排在班表前面
+                    { it.kind != DepartureKind.Realtime }, // 分鐘數相同時即時排在推估和班表前面
                     { it.routeNumber },
                 ),
             )
@@ -121,22 +123,45 @@ class DepartureBoard(
         }
     }
 
-    /** 抓取並判定一條路線；抓不到或解析不了時，這一列標示抓取失敗，不影響其他路線。 */
-    private suspend fun fetchDeparture(routeNumber: String, now: LocalDateTime): Departure =
+    /** 抓取並判定一條路線的下一班與再下一班；抓不到或解析不了時，只有一列抓取失敗，不影響其他路線。 */
+    private suspend fun fetchDepartures(routeNumber: String, now: LocalDateTime): List<Departure> =
         try {
-            departureOf(routeNumber, routeDataSource.fetch(routeNumber), now)
+            departuresOf(routeNumber, routeDataSource.fetch(routeNumber), now)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Departure(routeNumber = routeNumber, kind = DepartureKind.FetchFailed, minutes = null, busPlate = null)
+            listOf(Departure(routeNumber = routeNumber, kind = DepartureKind.FetchFailed, minutes = null, busPlate = null))
         }
 
-    /** 依網站前端的發車時間判定規則，先符合者為準。 */
-    private fun departureOf(routeNumber: String, routeJson: String, now: LocalDateTime): Departure {
-        val estimate = Json.parseToJsonElement(routeJson).jsonObject
+    private fun departuresOf(routeNumber: String, routeJson: String, now: LocalDateTime): List<Departure> {
+        val estimates = Json.parseToJsonElement(routeJson).jsonObject
             .obj("data").obj("route").obj("estimateTimes")["edges"]!!.jsonArray
             .map { it.jsonObject.obj("node") }
-            .first { it.int("id") == YONGNING_STATION_ID && it.int("goBack") == TOWARD_BADE }
+        val nextDeparture = nextDepartureOf(routeNumber, estimates, now)
+        if (nextDeparture.kind != DepartureKind.Realtime) return listOf(nextDeparture)
+        return listOfNotNull(nextDeparture, secondDepartureOf(routeNumber, estimates, nextDeparture.busPlate))
+    }
+
+    /**
+     * 再下一班：八德轉運站往永寧方向那台車，推估它開到永寧後的發車時間；只在下一班是即時發車時間時判定。
+     * 那台車和下一班同車牌時，表示下一班還沒開過八德轉運站，看不到後面那台車。
+     */
+    private fun secondDepartureOf(routeNumber: String, estimates: List<JsonObject>, nextBusPlate: String?): Departure? {
+        val estimate = estimates.first { it.int("id") == BADE_STATION_ID && it.int("goBack") == TOWARD_YONGNING }
+        val bus = estimate["etas"]!!.jsonArray.map { it.jsonObject }.minByOrNull { it.int("etaTime") } ?: return null
+        val busPlate = bus["busId"]!!.jsonPrimitive.content
+        if (busPlate == nextBusPlate) return null
+        return Departure(
+            routeNumber = routeNumber,
+            kind = DepartureKind.Estimated,
+            minutes = bus.int("etaTime") + BADE_TO_YONGNING_MINUTES,
+            busPlate = busPlate,
+        )
+    }
+
+    /** 下一班：依網站前端的發車時間判定規則，先符合者為準。 */
+    private fun nextDepartureOf(routeNumber: String, estimates: List<JsonObject>, now: LocalDateTime): Departure {
+        val estimate = estimates.first { it.int("id") == YONGNING_STATION_ID && it.int("goBack") == TOWARD_BADE }
         if (!estimate.bool("isOperationDay", default = true)) return noDeparture(routeNumber, NoDepartureReason.NotOperatingToday)
         if (estimate.bool("isSuspended")) return noDeparture(routeNumber, NoDepartureReason.LastBusDeparted)
         if (estimate.bool("isConstruction") || estimate.bool("isEvent")) {
@@ -204,5 +229,11 @@ class DepartureBoard(
         const val YONGNING_STATION_ID = 9566
         /** 往八德方向的 goBack 值。 */
         const val TOWARD_BADE = 2
+        /** 八德轉運站的 station id。 */
+        const val BADE_STATION_ID = 60008
+        /** 往永寧方向的 goBack 值。 */
+        const val TOWARD_YONGNING = 1
+        /** 八德轉運站到永寧轉運站的行駛分鐘數，四條關注路線共用；暫定值，待量測。 */
+        const val BADE_TO_YONGNING_MINUTES = 19
     }
 }
