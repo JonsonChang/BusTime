@@ -140,23 +140,24 @@ class DepartureBoard(
             .map { it.jsonObject.obj("node") }
         val nextDeparture = nextDepartureOf(routeNumber, estimates, now)
         if (nextDeparture.kind != DepartureKind.Realtime) return listOf(nextDeparture)
-        return listOfNotNull(nextDeparture, secondDepartureOf(routeNumber, estimates, nextDeparture.busPlate))
+        return listOfNotNull(nextDeparture, secondDepartureOf(routeNumber, estimates, nextDeparture))
     }
 
     /**
      * 再下一班：八德轉運站往永寧方向那台車，推估它開到永寧後的發車時間；只在下一班是即時發車時間時判定。
      * 那台車和下一班同車牌時，表示下一班還沒開過八德轉運站，看不到後面那台車。
+     * 再下一班不會比下一班先開，推估發車時間至少是下一班加 1 分。
      */
-    private fun secondDepartureOf(routeNumber: String, estimates: List<JsonObject>, nextBusPlate: String?): Departure? {
+    private fun secondDepartureOf(routeNumber: String, estimates: List<JsonObject>, nextDeparture: Departure): Departure? {
         val estimate = estimates.estimateAt(BADE_STATION_ID, TOWARD_YONGNING) ?: return null
         val (busPlate, etaTime) = estimate["etas"]?.jsonArray
             ?.map { it.jsonObject["busId"]?.jsonPrimitive?.contentOrNull to it.jsonObject.int("etaTime") }
             ?.minByOrNull { (_, etaTime) -> etaTime } ?: return null
-        if (busPlate == null || busPlate == nextBusPlate) return null
+        if (busPlate == null || busPlate == nextDeparture.busPlate) return null
         return Departure(
             routeNumber = routeNumber,
             kind = DepartureKind.Estimated,
-            minutes = etaTime + BADE_TO_YONGNING_MINUTES,
+            minutes = maxOf(etaTime + BADE_TO_YONGNING_MINUTES, nextDeparture.minutes!! + 1),
             busPlate = busPlate,
         )
     }

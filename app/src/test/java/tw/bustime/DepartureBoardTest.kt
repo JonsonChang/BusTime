@@ -128,6 +128,16 @@ class DepartureBoardTest {
     }
 
     @Test
+    fun `推估發車時間不早於下一班時，改成下一班加 1 分`() = runBlocking {
+        val board = board(mapOf("715" to withYongningEstimate("715") { it.replace(""""etaTime":5""", """"etaTime":30""") }))
+
+        board.refresh()
+
+        assertEquals(30, board.nextDepartureOf("715").minutes)
+        assertEquals(31, board.secondDepartureOf("715")?.minutes)
+    }
+
+    @Test
     fun `八德轉運站那台車和下一班同車牌時沒有再下一班`() = runBlocking {
         val board = board(mapOf("715" to withBadeTowardYongningEtas("715", """[{"busId":"KKA-5206","etaTime":3,"isLast":false}]""")))
 
