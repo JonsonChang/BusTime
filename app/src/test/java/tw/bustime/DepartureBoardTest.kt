@@ -41,27 +41,26 @@ class DepartureBoardTest {
     private fun DepartureBoard.secondDepartureOf(routeNumber: String): Departure? =
         state.value.departures.singleOrNull { it.routeNumber == routeNumber && it.kind == DepartureKind.Estimated }
 
-    /** 改寫 fixture 中永寧轉運站往八德方向（或另一方向）那一筆 estimate 的 JSON。 */
-    private fun withYongningEstimate(
-        routeNumber: String,
-        towardBade: Boolean = true,
-        rewrite: (String) -> String,
-    ): String {
-        val goBack = if (towardBade) 2 else 1
+    /** 改寫 fixture 中某站某方向那一筆 estimate 的 JSON。 */
+    private fun withEstimate(routeNumber: String, stationId: Int, goBack: Int, rewrite: (String) -> String): String {
         val json = fixture(routeNumber)
-        val estimate = Regex("""\{"id":9566,"goBack":$goBack,[^\]]*]""").find(json)!!.value
+        val estimate = Regex("""\{"id":$stationId,"goBack":$goBack,[^\]]*]""").find(json)!!.value
         val rewritten = rewrite(estimate)
         check(rewritten != estimate) { "rewrite did not change the estimate" }
         return json.replace(estimate, rewritten)
     }
 
+    /** 改寫 fixture 中永寧轉運站往八德方向（或另一方向）那一筆 estimate 的 JSON。 */
+    private fun withYongningEstimate(routeNumber: String, towardBade: Boolean = true, rewrite: (String) -> String): String =
+        withEstimate(routeNumber, stationId = 9566, goBack = if (towardBade) 2 else 1, rewrite)
+
+    /** 改寫 fixture 中八德轉運站往永寧方向那一筆 estimate 的 JSON。 */
+    private fun withBadeTowardYongningEstimate(routeNumber: String, rewrite: (String) -> String): String =
+        withEstimate(routeNumber, stationId = 60008, goBack = 1, rewrite)
+
     /** 改寫 fixture 中八德轉運站往永寧方向那一筆 estimate 的 etas。 */
-    private fun withBadeTowardYongningEtas(routeNumber: String, etas: String, json: String = fixture(routeNumber)): String {
-        val estimate = Regex("""\{"id":60008,"goBack":1,[^\]]*]""").find(json)!!.value
-        val rewritten = estimate.replace(Regex(""""etas":\[.*]"""), """"etas":$etas""")
-        check(rewritten != estimate) { "rewrite did not change the estimate" }
-        return json.replace(estimate, rewritten)
-    }
+    private fun withBadeTowardYongningEtas(routeNumber: String, etas: String): String =
+        withBadeTowardYongningEstimate(routeNumber) { it.replace(Regex(""""etas":\[.*]"""), """"etas":$etas""") }
 
     private fun String.notOperatingToday() = replace(""""isOperationDay":true""", """"isOperationDay":false""")
 
@@ -136,6 +135,23 @@ class DepartureBoardTest {
 
         assertEquals("KKA-5206", board.nextDepartureOf("715").busPlate)
         assertEquals(null, board.secondDepartureOf("715"))
+    }
+
+    @Test
+    fun `八德轉運站往永寧方向那一筆不存在、缺少 etas 或車缺少車牌時，下一班照常、沒有再下一班`() = runBlocking {
+        val missingEstimate = board(mapOf("715" to withBadeTowardYongningEstimate("715") { it.replace(""""id":60008""", """"id":60009""") }))
+        val missingEtas = board(mapOf("715" to withBadeTowardYongningEstimate("715") { it.replace(Regex(""","etas":\[.*]"""), "") }))
+        val missingBusPlate = board(mapOf("715" to withBadeTowardYongningEstimate("715") { it.replace(""""busId":"KKB-2658",""", "") }))
+
+        for (board in listOf(missingEstimate, missingEtas, missingBusPlate)) {
+            board.refresh()
+
+            assertEquals(
+                Departure(routeNumber = "715", kind = DepartureKind.Realtime, minutes = 5, busPlate = "KKA-5206"),
+                board.nextDepartureOf("715"),
+            )
+            assertEquals(null, board.secondDepartureOf("715"))
+        }
     }
 
     @Test

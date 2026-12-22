@@ -147,9 +147,10 @@ class DepartureBoard(
      * 那台車和下一班同車牌時，表示下一班還沒開過八德轉運站，看不到後面那台車。
      */
     private fun secondDepartureOf(routeNumber: String, estimates: List<JsonObject>, nextBusPlate: String?): Departure? {
-        val estimate = estimates.first { it.int("id") == BADE_STATION_ID && it.int("goBack") == TOWARD_YONGNING }
-        val bus = estimate["etas"]!!.jsonArray.map { it.jsonObject }.minByOrNull { it.int("etaTime") } ?: return null
-        val busPlate = bus["busId"]!!.jsonPrimitive.content
+        val estimate = estimates.firstOrNull { it.int("id") == BADE_STATION_ID && it.int("goBack") == TOWARD_YONGNING }
+            ?: return null
+        val bus = estimate["etas"]?.jsonArray?.map { it.jsonObject }?.minByOrNull { it.int("etaTime") } ?: return null
+        val busPlate = bus["busId"]?.jsonPrimitive?.contentOrNull ?: return null
         if (busPlate == nextBusPlate) return null
         return Departure(
             routeNumber = routeNumber,
