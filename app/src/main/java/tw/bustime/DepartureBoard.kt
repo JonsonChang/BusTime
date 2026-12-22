@@ -133,6 +133,7 @@ class DepartureBoard(
             listOf(Departure(routeNumber = routeNumber, kind = DepartureKind.FetchFailed, minutes = null, busPlate = null))
         }
 
+    /** 解析一條路線的回應，判定下一班與再下一班；下一班不是即時發車時間時只有一列。 */
     private fun departuresOf(routeNumber: String, routeJson: String, now: LocalDateTime): List<Departure> {
         val estimates = Json.parseToJsonElement(routeJson).jsonObject
             .obj("data").obj("route").obj("estimateTimes")["edges"]!!.jsonArray
@@ -147,22 +148,22 @@ class DepartureBoard(
      * 那台車和下一班同車牌時，表示下一班還沒開過八德轉運站，看不到後面那台車。
      */
     private fun secondDepartureOf(routeNumber: String, estimates: List<JsonObject>, nextBusPlate: String?): Departure? {
-        val estimate = estimates.firstOrNull { it.int("id") == BADE_STATION_ID && it.int("goBack") == TOWARD_YONGNING }
-            ?: return null
-        val bus = estimate["etas"]?.jsonArray?.map { it.jsonObject }?.minByOrNull { it.int("etaTime") } ?: return null
-        val busPlate = bus["busId"]?.jsonPrimitive?.contentOrNull ?: return null
-        if (busPlate == nextBusPlate) return null
+        val estimate = estimates.estimateAt(BADE_STATION_ID, TOWARD_YONGNING) ?: return null
+        val (busPlate, etaTime) = estimate["etas"]?.jsonArray
+            ?.map { it.jsonObject["busId"]?.jsonPrimitive?.contentOrNull to it.jsonObject.int("etaTime") }
+            ?.minByOrNull { (_, etaTime) -> etaTime } ?: return null
+        if (busPlate == null || busPlate == nextBusPlate) return null
         return Departure(
             routeNumber = routeNumber,
             kind = DepartureKind.Estimated,
-            minutes = bus.int("etaTime") + BADE_TO_YONGNING_MINUTES,
+            minutes = etaTime + BADE_TO_YONGNING_MINUTES,
             busPlate = busPlate,
         )
     }
 
     /** 下一班：依網站前端的發車時間判定規則，先符合者為準。 */
     private fun nextDepartureOf(routeNumber: String, estimates: List<JsonObject>, now: LocalDateTime): Departure {
-        val estimate = estimates.first { it.int("id") == YONGNING_STATION_ID && it.int("goBack") == TOWARD_BADE }
+        val estimate = estimates.estimateAt(YONGNING_STATION_ID, TOWARD_BADE)!!
         if (!estimate.bool("isOperationDay", default = true)) return noDeparture(routeNumber, NoDepartureReason.NotOperatingToday)
         if (estimate.bool("isSuspended")) return noDeparture(routeNumber, NoDepartureReason.LastBusDeparted)
         if (estimate.bool("isConstruction") || estimate.bool("isEvent")) {
@@ -212,6 +213,10 @@ class DepartureBoard(
         val departure = if (today.isBefore(thisMinute.minusHours(12))) today.plusDays(1) else today
         return Duration.between(thisMinute, departure).toMinutes().toInt()
     }
+
+    /** 某站某方向那一筆 estimate；不存在時為 null。 */
+    private fun List<JsonObject>.estimateAt(stationId: Int, goBack: Int): JsonObject? =
+        firstOrNull { it.int("id") == stationId && it.int("goBack") == goBack }
 
     private fun JsonObject.obj(key: String): JsonObject = this[key]!!.jsonObject
     private fun JsonObject.int(key: String): Int = this[key]!!.jsonPrimitive.int
