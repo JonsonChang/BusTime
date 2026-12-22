@@ -307,6 +307,28 @@ class DepartureBoardTest {
     }
 
     @Test
+    fun `推估列比其他路線的列都早時，最快一班仍是第一個有分鐘數的列，也就是同路線的下一班`() = runBlocking {
+        val board = board(mapOf("713" to route713WithEtas(towardBade = true, etas = """[{"busId":"FAB-328","etaTime":30,"isLast":false}]""")))
+
+        board.refresh()
+
+        assertEquals(
+            listOf(
+                Triple("715", DepartureKind.Realtime, 5),
+                Triple("715", DepartureKind.Estimated, 24),
+                Triple("713", DepartureKind.Realtime, 30),
+                Triple("717", DepartureKind.Scheduled, 71),
+                Triple("716", DepartureKind.NoDeparture, null),
+            ),
+            board.state.value.departures.map { Triple(it.routeNumber, it.kind, it.minutes) },
+        )
+        assertEquals(
+            Departure(routeNumber = "715", kind = DepartureKind.Realtime, minutes = 5, busPlate = "KKA-5206"),
+            board.state.value.fastest,
+        )
+    }
+
+    @Test
     fun `班表發車時間以分鐘為單位換算，不受現在時刻的秒數影響`() = runBlocking {
         val board = board(now = LocalDateTime.of(2026, 12, 10, 22, 0, 30))
 
