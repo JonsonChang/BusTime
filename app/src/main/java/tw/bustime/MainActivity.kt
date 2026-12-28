@@ -38,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -174,7 +175,7 @@ private fun ErrorBanner(text: String) {
     }
 }
 
-/** 最快一班放大顯示，有車牌時一起顯示。 */
+/** 最快一班放大顯示，有車牌和下一站時一起顯示。 */
 @Composable
 private fun FastestDepartureCard(departure: Departure) {
     Surface(
@@ -201,6 +202,10 @@ private fun FastestDepartureCard(departure: Departure) {
                     Text(text = it, style = MaterialTheme.typography.titleMedium)
                 }
             }
+            departure.nextStation?.let {
+                Spacer(Modifier.height(8.dp))
+                Text(text = it.text(), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 }
@@ -226,6 +231,15 @@ private fun DepartureRow(departure: Departure) {
                 KindChip(departure)
                 departure.busPlate?.let {
                     Text(text = it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                departure.nextStation?.let {
+                    Text(
+                        text = it.text(),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
             TimeText(departure, large = false)
@@ -320,6 +334,8 @@ private fun Departure.timeUnit(): String? =
 
 private fun Departure.timeNote(): String? =
     if (kind == DepartureKind.Scheduled) (if (isScheduledTimePassed) "表定已過" else "$minutes 分") else null
+
+private fun NextStation.text(): String = if (isArriving) "$name 進站中" else "下一站 $name"
 
 private fun NoDepartureReason.text(): String = when (this) {
     NoDepartureReason.NotOperatingToday -> "今日未營運"

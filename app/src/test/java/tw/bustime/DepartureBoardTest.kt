@@ -82,7 +82,7 @@ class DepartureBoardTest {
         board.refresh()
 
         assertEquals(
-            Departure(routeNumber = "713", kind = DepartureKind.Realtime, minutes = 9, busPlate = "FAB-328"),
+            Departure(routeNumber = "713", kind = DepartureKind.Realtime, minutes = 9, busPlate = "FAB-328", nextStation = NextStation("永寧轉運站")),
             board.nextDepartureOf("713"),
         )
     }
@@ -95,10 +95,10 @@ class DepartureBoardTest {
 
         assertEquals(
             listOf(
-                Departure(routeNumber = "715", kind = DepartureKind.Realtime, minutes = 5, busPlate = "KKA-5206"),
-                Departure(routeNumber = "713", kind = DepartureKind.Realtime, minutes = 9, busPlate = "FAB-328"),
+                Departure(routeNumber = "715", kind = DepartureKind.Realtime, minutes = 5, busPlate = "KKA-5206", nextStation = NextStation("永寧轉運站")),
+                Departure(routeNumber = "713", kind = DepartureKind.Realtime, minutes = 9, busPlate = "FAB-328", nextStation = NextStation("永寧轉運站")),
                 // 八德轉運站往永寧方向的 KKB-2658 即時 5 分 + 行駛 24 分
-                Departure(routeNumber = "715", kind = DepartureKind.Estimated, minutes = 29, busPlate = "KKB-2658"),
+                Departure(routeNumber = "715", kind = DepartureKind.Estimated, minutes = 29, busPlate = "KKB-2658", nextStation = NextStation("大義里")),
                 // 八德轉運站往永寧方向的班表時刻 22:27 + 行駛 24 分
                 scheduled("713", minutes = 51, hour = 22, minute = 51),
                 Departure(
@@ -160,7 +160,7 @@ class DepartureBoardTest {
             board.refresh()
 
             assertEquals(
-                Departure(routeNumber = "715", kind = DepartureKind.Realtime, minutes = 5, busPlate = "KKA-5206"),
+                Departure(routeNumber = "715", kind = DepartureKind.Realtime, minutes = 5, busPlate = "KKA-5206", nextStation = NextStation("永寧轉運站")),
                 board.nextDepartureOf("715"),
             )
             assertEquals(null, board.secondDepartureOf("715"))
@@ -197,7 +197,7 @@ class DepartureBoardTest {
         board.refresh()
 
         assertEquals(
-            Departure(routeNumber = "713", kind = DepartureKind.Realtime, minutes = 9, busPlate = "FAB-328"),
+            Departure(routeNumber = "713", kind = DepartureKind.Realtime, minutes = 9, busPlate = "FAB-328", nextStation = NextStation("永寧轉運站")),
             board.nextDepartureOf("713"),
         )
     }
@@ -216,7 +216,7 @@ class DepartureBoardTest {
         board.refresh()
 
         assertEquals(
-            Departure(routeNumber = "713", kind = DepartureKind.Realtime, minutes = 12, busPlate = "CCC-333"),
+            Departure(routeNumber = "713", kind = DepartureKind.Realtime, minutes = 12, busPlate = "CCC-333", nextStation = NextStation("永寧轉運站")),
             board.nextDepartureOf("713"),
         )
     }
@@ -317,7 +317,7 @@ class DepartureBoardTest {
         board.refresh()
 
         assertEquals(
-            Departure(routeNumber = "715", kind = DepartureKind.Realtime, minutes = 5, busPlate = "KKA-5206"),
+            Departure(routeNumber = "715", kind = DepartureKind.Realtime, minutes = 5, busPlate = "KKA-5206", nextStation = NextStation("永寧轉運站")),
             board.state.value.fastest,
         )
     }
@@ -340,7 +340,7 @@ class DepartureBoardTest {
             board.state.value.departures.map { Triple(it.routeNumber, it.kind, it.minutes) },
         )
         assertEquals(
-            Departure(routeNumber = "715", kind = DepartureKind.Realtime, minutes = 5, busPlate = "KKA-5206"),
+            Departure(routeNumber = "715", kind = DepartureKind.Realtime, minutes = 5, busPlate = "KKA-5206", nextStation = NextStation("永寧轉運站")),
             board.state.value.fastest,
         )
     }
@@ -746,7 +746,7 @@ class DepartureBoardTest {
 
         // KKA-3222 到大義里 31 分，下一班從下一站到八德 5 分，再加到永寧 24 分
         assertEquals(
-            Departure(routeNumber = "717", kind = DepartureKind.Estimated, minutes = 60, busPlate = "KKA-3222"),
+            Departure(routeNumber = "717", kind = DepartureKind.Estimated, minutes = 60, busPlate = "KKA-3222", nextStation = NextStation("龍文街口")),
             board.secondDepartureOf("717"),
         )
     }
@@ -795,5 +795,55 @@ class DepartureBoardTest {
 
         assertEquals(NoDepartureReason.NotYetDeparted, board.nextDepartureOf("715").noDepartureReason)
         assertEquals(null, board.secondDepartureOf("715"))
+    }
+
+    @Test
+    fun `即時的下一站是永寧轉運站，推估的下一站是後面那台車的下一站`() = runBlocking {
+        val board = board()
+
+        board.refresh()
+
+        assertEquals(NextStation("永寧轉運站"), board.nextDepartureOf("715").nextStation)
+        assertEquals(NextStation("大義里"), board.secondDepartureOf("715")?.nextStation)
+    }
+
+    @Test
+    fun `即時車還沒過八德轉運站時，下一站是它最先到的那一站，進站中時標示進站中`() = runBlocking {
+        val board = boardAt1654()
+
+        board.refresh()
+
+        assertEquals(NextStation("大成龍門社區", isArriving = true), board.nextDepartureOf("717").nextStation)
+        assertEquals(NextStation("龍文街口"), board.secondDepartureOf("717")?.nextStation)
+    }
+
+    @Test
+    fun `車在永寧轉運站進站中時，下一站是永寧轉運站並標示進站中`() = runBlocking {
+        val board = boardAt1654()
+
+        board.refresh()
+
+        assertEquals(NextStation("永寧轉運站", isArriving = true), board.nextDepartureOf("713").nextStation)
+    }
+
+    @Test
+    fun `即時車只出現在永寧轉運站往八德方向那一筆時，下一站是永寧轉運站`() = runBlocking {
+        val board = board(mapOf("713" to route713WithEtas(towardBade = false, etas = "[]")))
+
+        board.refresh()
+
+        assertEquals(NextStation("永寧轉運站"), board.nextDepartureOf("713").nextStation)
+    }
+
+    @Test
+    fun `班表發車時間、無發車時間和抓取失敗沒有下一站`() = runBlocking {
+        val board = board(failingRoutes = setOf("713"))
+
+        board.refresh()
+
+        assertEquals(
+            listOf(DepartureKind.FetchFailed to null, DepartureKind.NoDeparture to null, DepartureKind.Scheduled to null),
+            listOf("713", "716", "717").map { board.nextDepartureOf(it) }.map { it.kind to it.nextStation },
+        )
     }
 }

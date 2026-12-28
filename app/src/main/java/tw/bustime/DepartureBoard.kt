@@ -59,6 +59,13 @@ enum class NoDepartureReason {
     NotYetDeparted,
 }
 
+/** 下一站：車輛正要到達的那一站。 */
+data class NextStation(
+    val name: String,
+    /** 進站中：車正在這一站進站。 */
+    val isArriving: Boolean = false,
+)
+
 data class Departure(
     val routeNumber: String,
     val kind: DepartureKind,
@@ -74,6 +81,8 @@ data class Departure(
     val isScheduledTimePassed: Boolean = false,
     /** 無發車時間的原因；有發車時間時為 null。 */
     val noDepartureReason: NoDepartureReason? = null,
+    /** 下一站；只有即時發車時間和推估發車時間有下一站。 */
+    val nextStation: NextStation? = null,
 )
 
 data class DepartureBoardState(
@@ -148,7 +157,7 @@ class DepartureBoard(
         val estimates = route.obj("estimateTimes")["edges"]!!.jsonArray.map { it.jsonObject.obj("node") }
         val nextDeparture = nextDepartureOf(routeNumber, estimates, now)
         val towardYongning = estimatesTowardYongning(route, estimates)
-        return when (nextDeparture.kind) {
+        val departures = when (nextDeparture.kind) {
             DepartureKind.Realtime -> listOfNotNull(
                 nextDeparture,
                 estimatedSecondDepartureOf(routeNumber, towardYongning, nextDeparture)
@@ -166,7 +175,25 @@ class DepartureBoard(
                     listOf(nextDeparture)
                 }
         }
+        return departures.map { departure ->
+            departure.busPlate?.let { departure.copy(nextStation = nextStationOf(it, route, estimates)) } ?: departure
+        }
     }
+
+    /** 某台車的下一站：先往永寧方向、再往八德方向依站序找，第一個最早到的車就是這台車的站。 */
+    private fun nextStationOf(busPlate: String, route: JsonObject, estimates: List<JsonObject>): NextStation? =
+        route.obj("stations")["edges"]!!.jsonArray.map { it.jsonObject }
+            .sortedWith(compareBy({ it.int("goBack") != TOWARD_YONGNING }, { it.int("orderNo") }))
+            .firstNotNullOfOrNull { station ->
+                estimates.estimateAt(station.obj("node").int("id"), station.int("goBack"))
+                    ?.takeIf { it.firstEta()?.first == busPlate }
+                    ?.let { estimate ->
+                        NextStation(
+                            name = station.obj("node")["name"]!!.jsonPrimitive.content,
+                            isArriving = estimate["comeTime"]?.jsonPrimitive?.contentOrNull == ARRIVING,
+                        )
+                    }
+            }
 
     /** 往永寧方向從起點到八德轉運站的各站 estimate，依站序排列；八德轉運站沒有 estimate 時為空。 */
     private fun estimatesTowardYongning(route: JsonObject, estimates: List<JsonObject>): List<JsonObject> {
@@ -331,6 +358,8 @@ class DepartureBoard(
         val WATCHED_ROUTES = listOf("713", "715", "716", "717")
         /** 班表發車時間的 `comeTime` 格式 HH:mm。 */
         val SCHEDULED_TIME_FORMAT = Regex("""\d{2}:\d{2}""")
+        /** 車正在進站時的 `comeTime`；「即將進站」會同時出現在連續好幾站，不算進站中。 */
+        const val ARRIVING = "進站中"
         /** 即時發車時間少於這個分鐘數時標示即將發車。 */
         const val DEPARTING_SOON_MINUTES = 3
         /** 永寧轉運站的 station id。 */
