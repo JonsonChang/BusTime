@@ -69,7 +69,7 @@ data class NextStation(
     val name: String,
     /** 進站中：車正在這一站進站。 */
     val isArriving: Boolean = false,
-    /** 車輛 GPS 到永寧轉運站的直線距離，取到 10 公尺；只有即將發車且上游有這台車的 GPS 時才有。 */
+    /** 車輛 GPS 到永寧轉運站的直線距離，取到 10 公尺；只有即將發車或這一站就是永寧轉運站，且上游有這台車的 GPS 時才有。 */
     val distanceToYongningMeters: Int? = null,
 )
 
@@ -197,8 +197,7 @@ class DepartureBoard(
         }
         return departures.map { departure ->
             departure.busPlate?.let { busPlate ->
-                val distance = if (departure.isDepartingSoon) distanceToYongningOf(busPlate, route) else null
-                departure.copy(nextStation = nextStationOf(busPlate, route, estimates)?.copy(distanceToYongningMeters = distance))
+                departure.copy(nextStation = nextStationOf(busPlate, departure.isDepartingSoon, route, estimates))
             } ?: departure
         }
     }
@@ -215,23 +214,25 @@ class DepartureBoard(
         val busLon = bus.double("lon") ?: return null
         val yongningLat = yongning.double("lat") ?: return null
         val yongningLon = yongning.double("lon") ?: return null
-        // 即將發車的車離永寧很近，把地表當平面算就夠準。
+        // 車離永寧只有十幾公里以內，把地表當平面算就夠準。
         val north = Math.toRadians(busLat - yongningLat) * EARTH_RADIUS_METERS
         val east = Math.toRadians(busLon - yongningLon) * EARTH_RADIUS_METERS * cos(Math.toRadians(yongningLat))
         return (hypot(north, east) / 10).roundToInt() * 10
     }
 
-    /** 某台車的下一站：先往永寧方向、再往八德方向依站序找，第一個最早到的車就是這台車的站。 */
-    private fun nextStationOf(busPlate: String, route: JsonObject, estimates: List<JsonObject>): NextStation? =
+    /** 某台車的下一站：先往永寧方向、再往八德方向依站序找，第一個最早到的車就是這台車的站。即將發車或下一站是永寧轉運站時附上距離。 */
+    private fun nextStationOf(busPlate: String, isDepartingSoon: Boolean, route: JsonObject, estimates: List<JsonObject>): NextStation? =
         route.obj("stations")["edges"]!!.jsonArray.map { it.jsonObject }
             .sortedWith(compareBy({ it.int("goBack") != TOWARD_YONGNING }, { it.int("orderNo") }))
             .firstNotNullOfOrNull { station ->
                 estimates.estimateAt(station.obj("node").int("id"), station.int("goBack"))
                     ?.takeIf { it.firstEta()?.first == busPlate }
                     ?.let { estimate ->
+                        val showsDistance = isDepartingSoon || station.obj("node").int("id") == YONGNING_STATION_ID
                         NextStation(
                             name = station.obj("node")["name"]!!.jsonPrimitive.content,
                             isArriving = estimate["comeTime"]?.jsonPrimitive?.contentOrNull == ARRIVING,
+                            distanceToYongningMeters = if (showsDistance) distanceToYongningOf(busPlate, route) else null,
                         )
                     }
             }

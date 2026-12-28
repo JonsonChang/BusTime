@@ -926,12 +926,23 @@ class DepartureBoardTest {
     }
 
     @Test
-    fun `還沒到即將發車時，下一站不附距離`() = runBlocking {
-        val board = board(mapOf("713" to route713WithGps(etaTime = 3)))
+    fun `還沒到即將發車，但下一站是永寧轉運站時也附上距離`() = runBlocking {
+        val board = board(mapOf("713" to route713WithGps(etaTime = 12)))
 
         board.refresh()
 
-        assertEquals(NextStation("永寧轉運站"), board.nextDepartureOf("713").nextStation)
+        assertEquals(NextStation("永寧轉運站", distanceToYongningMeters = 150), board.nextDepartureOf("713").nextStation)
+    }
+
+    @Test
+    fun `還沒到即將發車，下一站也不是永寧轉運站時，有 GPS 也不附距離`() = runBlocking {
+        val busPlate = board().also { it.refresh() }.secondDepartureOf("715")!!.busPlate!!
+        val json = withGps("715", busPlate = "KKA-5206", etaTime = 4, gpsBusPlate = busPlate, lat = 24.9652346, lon = 121.435141)
+        val board = board(mapOf("715" to json))
+
+        board.refresh()
+
+        assertEquals(NextStation("大義里"), board.secondDepartureOf("715")?.nextStation)
     }
 
     @Test
