@@ -772,6 +772,47 @@ class DepartureBoardTest {
         assertEquals(scheduled("716", minutes = 35, hour = 17, minute = 29), board.secondDepartureOf("716"))
     }
 
+    /** 716 末班 17:05 已從八德開走，上游在永寧仍給表定 17:22，路上沒有即時車（2026-12-28 17:40 的實際情況）。 */
+    private fun board716AfterLastRun(hour: Int, minute: Int): DepartureBoard = boardAt1654(
+        mapOf("716" to fixture("716-1654").replace(""""comeTime":"17:05","isSuspended":false""", """"comeTime":"","isSuspended":true""")),
+        now = { LocalDateTime.of(2026, 12, 28, hour, minute) },
+    )
+
+    @Test
+    fun `表定已過超過 10 分鐘且末班已從起點開走時是末班駛離，不留在最上面`() = runBlocking {
+        val board = board716AfterLastRun(17, 40)
+
+        board.refresh()
+
+        assertEquals(NoDepartureReason.LastBusDeparted, board.nextDepartureOf("716").noDepartureReason)
+        assertEquals("716", board.state.value.departures.last().routeNumber)
+        assertEquals(null, board.secondDepartureOf("716"))
+    }
+
+    @Test
+    fun `表定已過 10 分鐘以內仍是班表發車時間`() = runBlocking {
+        val board = board716AfterLastRun(17, 32)
+
+        board.refresh()
+
+        assertEquals(DepartureKind.Scheduled, board.nextDepartureOf("716").kind)
+        assertEquals(true, board.nextDepartureOf("716").isScheduledTimePassed)
+    }
+
+    @Test
+    fun `表定已過超過 10 分鐘但今天還有班次時，用當天班表推算兩班`() = runBlocking {
+        val board = boardAt1654(
+            mapOf("716" to fixture("716-1654").replace("17:22", "13:05").replace("17:05", "13:40")),
+            now = { LocalDateTime.of(2026, 12, 28, 13, 20) },
+        )
+
+        board.refresh()
+
+        // 八德 13:40、13:50 發車 + 到永寧 24 分
+        assertEquals(scheduled("716", minutes = 44, hour = 14, minute = 4), board.nextDepartureOf("716"))
+        assertEquals(scheduled("716", minutes = 54, hour = 14, minute = 14), board.secondDepartureOf("716"))
+    }
+
     @Test
     fun `班表同一天只抓一次，隔天重新抓`() = runBlocking {
         var now = LocalDateTime.of(2026, 12, 28, 16, 54)

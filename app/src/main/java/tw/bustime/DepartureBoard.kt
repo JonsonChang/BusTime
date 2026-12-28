@@ -173,13 +173,17 @@ class DepartureBoard(
         val estimates = route.obj("estimateTimes")["edges"]!!.jsonArray.map { it.jsonObject.obj("node") }
         val nextDeparture = nextDepartureOf(routeNumber, estimates, now)
         val towardYongning = estimatesTowardYongning(route, estimates)
-        val departures = when (nextDeparture.kind) {
-            DepartureKind.Realtime -> listOfNotNull(
+        val departures = when {
+            nextDeparture.isStale(now) -> departuresByTimetable(routeNumber, now).take(2).ifEmpty {
+                val lastRunLeft = towardYongning.firstOrNull()?.bool("isSuspended") ?: false
+                listOf(noDeparture(routeNumber, if (lastRunLeft) NoDepartureReason.LastBusDeparted else NoDepartureReason.NotYetDeparted))
+            }
+            nextDeparture.kind == DepartureKind.Realtime -> listOfNotNull(
                 nextDeparture,
                 estimatedSecondDepartureOf(routeNumber, towardYongning, nextDeparture)
                     ?: scheduledSecondDepartureOf(routeNumber, towardYongning, nextDeparture, now),
             )
-            DepartureKind.Scheduled -> {
+            nextDeparture.kind == DepartureKind.Scheduled -> {
                 // 下一班就是起點那一筆的班次，再下一班是班表上的後一個班次。
                 val nextRun = towardYongning.firstOrNull()?.comeTime()
                 listOfNotNull(nextDeparture, nextRun?.let { run -> departuresByTimetable(routeNumber, now) { it > run }.firstOrNull() })
@@ -198,6 +202,10 @@ class DepartureBoard(
             } ?: departure
         }
     }
+
+    /** 表定時刻已過太久、路上又沒有即時車：那班車開走後上游仍留著舊的表定時刻，不能再當成下一班。 */
+    private fun Departure.isStale(now: LocalDateTime): Boolean =
+        scheduledTime != null && minutesFromNow(scheduledTime, now) < -STALE_SCHEDULE_MINUTES
 
     /** 某台車的 GPS 到永寧轉運站的直線距離（公尺，取到 10 公尺）；缺少任一座標時為 null。 */
     private fun distanceToYongningOf(busPlate: String, route: JsonObject): Int? {
@@ -400,6 +408,8 @@ class DepartureBoard(
         const val ARRIVING = "進站中"
         /** 即時發車時間少於這個分鐘數時標示即將發車。 */
         const val DEPARTING_SOON_MINUTES = 3
+        /** 表定時刻已過超過這個分鐘數就不再當成下一班。 */
+        const val STALE_SCHEDULE_MINUTES = 10
         const val EARTH_RADIUS_METERS = 6_371_000.0
         /** 永寧轉運站的 station id。 */
         const val YONGNING_STATION_ID = 9566
