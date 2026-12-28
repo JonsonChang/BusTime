@@ -336,7 +336,7 @@ private fun Departure.timeNote(): String? =
     if (kind == DepartureKind.Scheduled) (if (isScheduledTimePassed) "表定已過" else "$minutes 分") else null
 
 private fun NextStation.text(): String = when {
-    distanceToYongningMeters != null -> (if (isArriving) "$name 進站中" else name) + " · 約 $distanceToYongningMeters 公尺"
+    distanceToYongningMeters != null -> (if (isArriving) "$name 進站中" else name) + " · 約 ${"%.2f".format(distanceToYongningMeters / 1000.0)} 公里"
     isArriving -> "$name 進站中"
     else -> "下一站 $name"
 }
