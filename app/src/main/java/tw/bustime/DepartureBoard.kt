@@ -140,12 +140,21 @@ class DepartureBoard(
                     { it.routeNumber },
                 ),
             )
+            .sortDepartingSoonByDistance()
         _state.value = if (departures.all { it.kind == DepartureKind.FetchFailed }) {
             // 全部失敗：保留上一次成功的看板與資料時間，只標示更新失敗。
             _state.value.copy(lastRefreshFailed = true)
         } else {
             DepartureBoardState(departures = departures, dataTime = now)
         }
+    }
+
+    /** 即將發車的班次之間改依到永寧轉運站的距離由近到遠排，沒有距離的排在後面；其他班次的位置不變。 */
+    private fun List<Departure>.sortDepartingSoonByDistance(): List<Departure> {
+        val byDistance = filter { it.isDepartingSoon }
+            .sortedBy { it.nextStation?.distanceToYongningMeters ?: Int.MAX_VALUE }
+            .iterator()
+        return map { if (it.isDepartingSoon) byDistance.next() else it }
     }
 
     /** 抓取並判定一條路線的下一班與再下一班；抓不到或解析不了時，只有一列抓取失敗，不影響其他路線。 */

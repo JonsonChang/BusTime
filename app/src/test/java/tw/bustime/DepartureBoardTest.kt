@@ -849,9 +849,31 @@ class DepartureBoardTest {
 
     /** 713 的 FAB-328 還有 [etaTime] 分到永寧，GPS 在永寧轉運站南方約 111 公尺、西方約 101 公尺，直線約 150 公尺。 */
     private fun route713WithGps(etaTime: Int, gpsBusPlate: String = "FAB-328"): String =
-        route713WithEtas(towardBade = true, etas = """[{"busId":"FAB-328","etaTime":$etaTime,"isLast":false}]""")
+        withGps("713", busPlate = "FAB-328", etaTime = etaTime, gpsBusPlate = gpsBusPlate, lat = 24.9647346, lon = 121.434141)
+
+    /** 某條路線的下一班是 [busPlate]，還有 [etaTime] 分到永寧；上游只有 [gpsBusPlate] 這台車的 GPS。 */
+    private fun withGps(routeNumber: String, busPlate: String, etaTime: Int, gpsBusPlate: String, lat: Double, lon: Double): String =
+        withYongningEstimate(routeNumber) {
+            it.replace(Regex(""""etas":\[.*]"""), """"etas":[{"busId":"$busPlate","etaTime":$etaTime,"isLast":false}]""")
+        }
             .replace(Regex("""("node":\{"id":9566,"name":"[^"]*")\}"""), """$1,"lat":24.9657346,"lon":121.435141}""")
-            .replace(""""route":{""", """"route":{"buses":{"edges":[{"node":{"id":"$gpsBusPlate","lat":24.9647346,"lon":121.434141}}]},""")
+            .replace(""""route":{""", """"route":{"buses":{"edges":[{"node":{"id":"$gpsBusPlate","lat":$lat,"lon":$lon}}]},""")
+
+    @Test
+    fun `都是即將發車時依距離由近到遠排序，沒有距離的排在後面，最快一班是最近的那台`() = runBlocking {
+        val board = board(
+            mapOf(
+                "713" to route713WithGps(etaTime = 1),
+                "715" to withGps("715", busPlate = "KKA-5206", etaTime = 2, gpsBusPlate = "KKA-5206", lat = 24.9652346, lon = 121.435141),
+                "717" to withGps("717", busPlate = "KKA-1251", etaTime = 0, gpsBusPlate = "AAA-111", lat = 24.9657346, lon = 121.435141),
+            ),
+        )
+
+        board.refresh()
+
+        assertEquals(listOf("715", "713", "717"), board.state.value.departures.take(3).map { it.routeNumber })
+        assertEquals("715", board.state.value.fastest?.routeNumber)
+    }
 
     @Test
     fun `即將發車時，下一站附上車輛 GPS 到永寧轉運站的距離，取到 10 公尺`() = runBlocking {
