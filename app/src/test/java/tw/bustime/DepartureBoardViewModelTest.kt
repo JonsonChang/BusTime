@@ -33,6 +33,7 @@ class DepartureBoardViewModelTest {
                 if (routeNumber == "713") refreshCount++
                 javaClass.getResource("/route-$routeNumber.json")!!.readText()
             },
+            timetableDataSource = { error("no timetable") },
             clock = { LocalDateTime.of(2026, 12, 10, 22, 0) },
         ),
     )
@@ -98,6 +99,6 @@ class DepartureBoardViewModelTest {
         runCurrent()
 
         assertEquals(1, refreshCount)
-        assertEquals(5, viewModel.state.value.departures.size) // 四條路線，715 另有再下一班
+        assertEquals(6, viewModel.state.value.departures.size) // 四條路線，713、715 另有再下一班
     }
 }

@@ -30,16 +30,17 @@ class DepartureBoardTest {
             if (routeNumber in failingRoutes) throw IOException("network down")
             overrides[routeNumber] ?: fixture(routeNumber)
         },
+        timetableDataSource = { error("no timetable") },
         clock = { now },
     )
 
-    /** 某條路線的下一班那一列（不是推估列）。 */
+    /** 某條路線的下一班：看板上那條路線的第一列。 */
     private fun DepartureBoard.nextDepartureOf(routeNumber: String): Departure =
-        state.value.departures.single { it.routeNumber == routeNumber && it.kind != DepartureKind.Estimated }
+        state.value.departures.first { it.routeNumber == routeNumber }
 
     /** 某條路線的再下一班那一列；沒有時為 null。 */
     private fun DepartureBoard.secondDepartureOf(routeNumber: String): Departure? =
-        state.value.departures.singleOrNull { it.routeNumber == routeNumber && it.kind == DepartureKind.Estimated }
+        state.value.departures.filter { it.routeNumber == routeNumber }.also { check(it.size <= 2) }.getOrNull(1)
 
     /** 改寫 fixture 中某站某方向那一筆 estimate 的 JSON。 */
     private fun withEstimate(routeNumber: String, stationId: Int, goBack: Int, rewrite: (String) -> String): String {
@@ -87,7 +88,7 @@ class DepartureBoardTest {
     }
 
     @Test
-    fun `22 點時所有列依發車時間排序：715 即時 5 分、713 即時 9 分、715 推估 29 分、717 班表 23點11 共 71 分、716 末班駛離`() = runBlocking {
+    fun `22 點時所有列依發車時間排序：715 即時 5 分、713 即時 9 分、715 推估 29 分、713 班表 22點51 共 51 分、717 班表 23點11 共 71 分、716 末班駛離`() = runBlocking {
         val board = board()
 
         board.refresh()
@@ -98,6 +99,8 @@ class DepartureBoardTest {
                 Departure(routeNumber = "713", kind = DepartureKind.Realtime, minutes = 9, busPlate = "FAB-328"),
                 // 八德轉運站往永寧方向的 KKB-2658 即時 5 分 + 行駛 24 分
                 Departure(routeNumber = "715", kind = DepartureKind.Estimated, minutes = 29, busPlate = "KKB-2658"),
+                // 八德轉運站往永寧方向的班表時刻 22:27 + 行駛 24 分
+                scheduled("713", minutes = 51, hour = 22, minute = 51),
                 Departure(
                     routeNumber = "717",
                     kind = DepartureKind.Scheduled,
@@ -138,13 +141,13 @@ class DepartureBoardTest {
     }
 
     @Test
-    fun `八德轉運站那台車和下一班同車牌時沒有再下一班`() = runBlocking {
+    fun `八德轉運站那台車和下一班同車牌時，再下一班是上游的下一台車`() = runBlocking {
         val board = board(mapOf("715" to withBadeTowardYongningEtas("715", """[{"busId":"KKA-5206","etaTime":3,"isLast":false}]""")))
 
         board.refresh()
 
         assertEquals("KKA-5206", board.nextDepartureOf("715").busPlate)
-        assertEquals(null, board.secondDepartureOf("715"))
+        assertEquals("KKB-2658", board.secondDepartureOf("715")?.busPlate)
     }
 
     @Test
@@ -179,6 +182,8 @@ class DepartureBoardTest {
                 Triple("713", DepartureKind.Realtime, 9),
                 Triple("717", DepartureKind.Realtime, 29),
                 Triple("715", DepartureKind.Estimated, 29),
+                Triple("713", DepartureKind.Scheduled, 51),
+                Triple("717", DepartureKind.Scheduled, 79),
                 Triple("716", DepartureKind.NoDeparture, null),
             ),
             board.state.value.departures.map { Triple(it.routeNumber, it.kind, it.minutes) },
@@ -262,6 +267,7 @@ class DepartureBoardTest {
                 "715" to DepartureKind.Estimated,
                 "717" to DepartureKind.Realtime,
                 "713" to DepartureKind.Scheduled,
+                "717" to DepartureKind.Scheduled,
                 "716" to DepartureKind.NoDeparture,
             ),
             board.state.value.departures.map { it.routeNumber to it.kind },
@@ -277,7 +283,7 @@ class DepartureBoardTest {
 
         board.refresh()
 
-        assertEquals(listOf("713", "715", "715", "717", "716"), board.state.value.departures.map { it.routeNumber })
+        assertEquals(listOf("713", "715", "715", "713", "717", "716"), board.state.value.departures.map { it.routeNumber })
     }
 
     @Test
@@ -327,6 +333,7 @@ class DepartureBoardTest {
                 Triple("715", DepartureKind.Realtime, 5),
                 Triple("715", DepartureKind.Estimated, 29),
                 Triple("713", DepartureKind.Realtime, 30),
+                Triple("713", DepartureKind.Scheduled, 51),
                 Triple("717", DepartureKind.Scheduled, 71),
                 Triple("716", DepartureKind.NoDeparture, null),
             ),
@@ -353,7 +360,7 @@ class DepartureBoardTest {
 
         board.refresh()
 
-        assertEquals(listOf("715", "713", "715", "717", "716"), board.state.value.departures.map { it.routeNumber })
+        assertEquals(listOf("715", "713", "715", "713", "717", "716"), board.state.value.departures.map { it.routeNumber })
         assertEquals(
             Departure(
                 routeNumber = "716",
@@ -529,6 +536,7 @@ class DepartureBoardTest {
                 if (networkDown) throw IOException("airplane mode")
                 fixture(routeNumber)
             },
+            timetableDataSource = { error("no timetable") },
             clock = { now },
         )
         board.refresh()
@@ -562,6 +570,7 @@ class DepartureBoardTest {
                 if (networkDown) throw IOException("airplane mode")
                 fixture(routeNumber)
             },
+            timetableDataSource = { error("no timetable") },
             clock = { tenPm },
         )
         board.refresh()
@@ -571,7 +580,7 @@ class DepartureBoardTest {
 
         assertEquals(false, board.state.value.lastRefreshFailed)
         assertEquals(tenPm, board.state.value.dataTime)
-        assertEquals(5, board.state.value.departures.size) // 四條路線，715 另有再下一班
+        assertEquals(6, board.state.value.departures.size) // 四條路線，713、715 另有再下一班
     }
 
     @Test
@@ -582,6 +591,7 @@ class DepartureBoardTest {
                 response.await()
                 fixture(routeNumber)
             },
+            timetableDataSource = { error("no timetable") },
             clock = { tenPm },
         )
 
@@ -599,6 +609,7 @@ class DepartureBoardTest {
     fun `更新途中被取消時不會卡在載入中`() = runBlocking {
         val board = DepartureBoard(
             routeDataSource = { awaitCancellation() },
+            timetableDataSource = { error("no timetable") },
             clock = { tenPm },
         )
 
@@ -619,6 +630,7 @@ class DepartureBoardTest {
                 response.await()
                 fixture(routeNumber)
             },
+            timetableDataSource = { error("no timetable") },
             clock = { tenPm },
         )
 
@@ -633,7 +645,7 @@ class DepartureBoardTest {
 
         assertEquals(1, fetchCountWhileFirstRunning)
         assertEquals(true, stillLoading)
-        assertEquals(5, board.state.value.departures.size) // 四條路線，715 另有再下一班
+        assertEquals(6, board.state.value.departures.size) // 四條路線，713、715 另有再下一班
     }
 
     @Test
@@ -663,5 +675,125 @@ class DepartureBoardTest {
     @Test
     fun `第一次更新之前看板狀態就是載入中`() {
         assertEquals(true, board().state.value.isLoading)
+    }
+
+    /** 2026-12-28 16:54 實際抓到的四條路線與當天班表。 */
+    private fun boardAt1654(
+        overrides: Map<String, String> = emptyMap(),
+        onTimetableFetch: (String) -> Unit = {},
+        now: () -> LocalDateTime = { LocalDateTime.of(2026, 12, 28, 16, 54, 32) },
+    ): DepartureBoard = DepartureBoard(
+        routeDataSource = { overrides[it] ?: fixture("$it-1654") },
+        timetableDataSource = { onTimetableFetch(it); javaClass.getResource("/timetable-$it.json")!!.readText() },
+        clock = { now() },
+    )
+
+    /** 716 的下一班是即時車 KKB-2610；`badeEtas` 是八德轉運站往永寧方向的 etas。 */
+    private fun route716WithRealtimeNext(badeEtas: String = "[]"): String {
+        val etas = Regex(""""etas": ?\[[^\]]*]""")
+        fun String.withEtas(stationId: Int, goBack: Int, value: String): String {
+            val estimate = Regex("""\{"id": ?$stationId, ?"goBack": ?$goBack,[^\]]*]""").find(this)!!.value
+            return replace(estimate, estimate.replace(etas, """"etas":$value"""))
+        }
+        return fixture("716-1654")
+            .withEtas(9566, 2, """[{"busId":"KKB-2610","etaTime":1,"isLast":false}]""")
+            .withEtas(60008, 1, badeEtas)
+    }
+
+    private fun scheduled(routeNumber: String, minutes: Int, hour: Int, minute: Int) = Departure(
+        routeNumber = routeNumber,
+        kind = DepartureKind.Scheduled,
+        minutes = minutes,
+        busPlate = null,
+        scheduledTime = LocalTime.of(hour, minute),
+    )
+
+    @Test
+    fun `715 尚未發車時，用班表推算出兩班`() = runBlocking {
+        val board = boardAt1654()
+
+        board.refresh()
+
+        // 起點 17:15、17:30 發車 + 到八德 33 分 + 到永寧 24 分
+        assertEquals(scheduled("715", minutes = 78, hour = 18, minute = 12), board.nextDepartureOf("715"))
+        assertEquals(scheduled("715", minutes = 93, hour = 18, minute = 27), board.secondDepartureOf("715"))
+    }
+
+    @Test
+    fun `716 下一班是即時、後車還沒從八德發車時，再下一班用八德的班表時刻推算`() = runBlocking {
+        val board = boardAt1654(mapOf("716" to route716WithRealtimeNext()))
+
+        board.refresh()
+
+        assertEquals("KKB-2610", board.nextDepartureOf("716").busPlate)
+        assertEquals(scheduled("716", minutes = 35, hour = 17, minute = 29), board.secondDepartureOf("716"))
+    }
+
+    @Test
+    fun `下一班還沒過八德轉運站、上游也沒有別的車時，再下一班用班表推算`() = runBlocking {
+        val board = boardAt1654(mapOf("716" to route716WithRealtimeNext("""[{"busId":"KKB-2610","etaTime":0,"isLast":false}]""")))
+
+        board.refresh()
+
+        assertEquals(scheduled("716", minutes = 35, hour = 17, minute = 29), board.secondDepartureOf("716"))
+    }
+
+    @Test
+    fun `下一班還沒過八德轉運站時，再下一班是上游的即時車，不跳去用班表`() = runBlocking {
+        val board = boardAt1654()
+
+        board.refresh()
+
+        // KKA-3222 到大義里 31 分，下一班從下一站到八德 5 分，再加到永寧 24 分
+        assertEquals(
+            Departure(routeNumber = "717", kind = DepartureKind.Estimated, minutes = 60, busPlate = "KKA-3222"),
+            board.secondDepartureOf("717"),
+        )
+    }
+
+    @Test
+    fun `下一班是班表的最後一班時沒有再下一班`() = runBlocking {
+        val board = boardAt1654()
+
+        board.refresh()
+
+        assertEquals(scheduled("716", minutes = 28, hour = 17, minute = 22), board.nextDepartureOf("716"))
+        assertEquals(null, board.secondDepartureOf("716"))
+    }
+
+    @Test
+    fun `下一班是班表發車時間時，再下一班是班表上的後一個班次`() = runBlocking {
+        // 下一班改成 16:30 從八德發車，後一個班次是 17:05
+        val board = boardAt1654(mapOf("716" to fixture("716-1654").replace("17:05", "16:30").replace("17:22", "16:55")))
+
+        board.refresh()
+
+        assertEquals(scheduled("716", minutes = 1, hour = 16, minute = 55), board.nextDepartureOf("716"))
+        assertEquals(scheduled("716", minutes = 35, hour = 17, minute = 29), board.secondDepartureOf("716"))
+    }
+
+    @Test
+    fun `班表同一天只抓一次，隔天重新抓`() = runBlocking {
+        var now = LocalDateTime.of(2026, 12, 28, 16, 54)
+        val fetched = mutableListOf<String>()
+        val board = boardAt1654(onTimetableFetch = { fetched += it }, now = { now })
+
+        board.refresh()
+        board.refresh()
+        assertEquals(1, fetched.count { it == "715" })
+
+        now = now.plusDays(1)
+        board.refresh()
+        assertEquals(2, fetched.count { it == "715" })
+    }
+
+    @Test
+    fun `班表抓取失敗時仍顯示下一班的狀態，不算路線抓取失敗`() = runBlocking {
+        val board = boardAt1654(onTimetableFetch = { throw IOException("network down") })
+
+        board.refresh()
+
+        assertEquals(NoDepartureReason.NotYetDeparted, board.nextDepartureOf("715").noDepartureReason)
+        assertEquals(null, board.secondDepartureOf("715"))
     }
 }

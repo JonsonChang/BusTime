@@ -60,6 +60,7 @@ class MainActivity : ComponentActivity() {
                     DepartureBoardViewModel(
                         DepartureBoard(
                             routeDataSource = HttpRouteDataSource(),
+                            timetableDataSource = HttpTimetableDataSource(),
                             clock = { LocalDateTime.now(TAIPEI) },
                         ),
                     )

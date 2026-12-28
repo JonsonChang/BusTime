@@ -14,12 +14,18 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.time.Duration
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.temporal.ChronoUnit
 
 /** 路線資料來源：輸入路線號碼，回傳 ebus `route(xno)` 查詢的原始 JSON。 */
 fun interface RouteDataSource {
+    suspend fun fetch(routeNumber: String): String
+}
+
+/** 班表資料來源：輸入路線號碼，回傳 ebus `dailySchedule(xno)` 查詢當天班表的原始 JSON。 */
+fun interface TimetableDataSource {
     suspend fun fetch(routeNumber: String): String
 }
 
@@ -33,7 +39,7 @@ enum class DepartureKind {
     Realtime,
     /** 班表發車時間 */
     Scheduled,
-    /** 推估發車時間：再下一班 */
+    /** 推估發車時間：再下一班，依路上的即時車推估 */
     Estimated,
     /** 無發車時間，原因見 [Departure.noDepartureReason] */
     NoDeparture,
@@ -85,11 +91,14 @@ data class DepartureBoardState(
 
 class DepartureBoard(
     private val routeDataSource: RouteDataSource,
+    private val timetableDataSource: TimetableDataSource,
     private val clock: Clock,
 ) {
     private val _state = MutableStateFlow(DepartureBoardState(isLoading = true)) // 還沒有任何資料，等第一次更新
     val state: StateFlow<DepartureBoardState> = _state
     private val refreshing = Mutex()
+    /** 各路線當天的班表（起點發車時刻），同一天只抓一次。 */
+    private val timetables = mutableMapOf<String, Pair<LocalDate, List<LocalTime>>>()
 
     /** 更新看板；已有更新進行中時直接略過，避免較舊的結果蓋掉較新的結果。 */
     suspend fun refresh() {
@@ -133,33 +142,112 @@ class DepartureBoard(
             listOf(Departure(routeNumber = routeNumber, kind = DepartureKind.FetchFailed, minutes = null, busPlate = null))
         }
 
-    /** 解析一條路線的回應，判定下一班與再下一班；下一班不是即時發車時間時只有一列。 */
-    private fun departuresOf(routeNumber: String, routeJson: String, now: LocalDateTime): List<Departure> {
-        val estimates = Json.parseToJsonElement(routeJson).jsonObject
-            .obj("data").obj("route").obj("estimateTimes")["edges"]!!.jsonArray
-            .map { it.jsonObject.obj("node") }
+    /** 解析一條路線的回應，判定下一班與再下一班；未發車時兩班都用班表推算。 */
+    private suspend fun departuresOf(routeNumber: String, routeJson: String, now: LocalDateTime): List<Departure> {
+        val route = Json.parseToJsonElement(routeJson).jsonObject.obj("data").obj("route")
+        val estimates = route.obj("estimateTimes")["edges"]!!.jsonArray.map { it.jsonObject.obj("node") }
         val nextDeparture = nextDepartureOf(routeNumber, estimates, now)
-        if (nextDeparture.kind != DepartureKind.Realtime) return listOf(nextDeparture)
-        return listOfNotNull(nextDeparture, secondDepartureOf(routeNumber, estimates, nextDeparture))
+        val towardYongning = estimatesTowardYongning(route, estimates)
+        return when (nextDeparture.kind) {
+            DepartureKind.Realtime -> listOfNotNull(
+                nextDeparture,
+                estimatedSecondDepartureOf(routeNumber, towardYongning, nextDeparture)
+                    ?: scheduledSecondDepartureOf(routeNumber, towardYongning, nextDeparture, now),
+            )
+            DepartureKind.Scheduled -> {
+                // 下一班就是起點那一筆的班次，再下一班是班表上的後一個班次。
+                val nextRun = towardYongning.firstOrNull()?.comeTime()
+                listOfNotNull(nextDeparture, nextRun?.let { run -> departuresByTimetable(routeNumber, now) { it > run }.firstOrNull() })
+            }
+            else ->
+                if (nextDeparture.noDepartureReason == NoDepartureReason.NotYetDeparted) {
+                    departuresByTimetable(routeNumber, now).take(2).ifEmpty { listOf(nextDeparture) }
+                } else {
+                    listOf(nextDeparture)
+                }
+        }
+    }
+
+    /** 往永寧方向從起點到八德轉運站的各站 estimate，依站序排列；八德轉運站沒有 estimate 時為空。 */
+    private fun estimatesTowardYongning(route: JsonObject, estimates: List<JsonObject>): List<JsonObject> {
+        val stationIds = route.obj("stations")["edges"]!!.jsonArray.map { it.jsonObject }
+            .filter { it.int("goBack") == TOWARD_YONGNING }
+            .sortedBy { it.int("orderNo") }
+            .map { it.obj("node").int("id") }
+        val upToBade = stationIds.take(stationIds.indexOf(BADE_STATION_ID) + 1)
+        if (estimates.estimateAt(BADE_STATION_ID, TOWARD_YONGNING) == null) return emptyList()
+        return upToBade.mapNotNull { estimates.estimateAt(it, TOWARD_YONGNING) }
     }
 
     /**
-     * 再下一班：八德轉運站往永寧方向那台車，推估它開到永寧後的發車時間；只在下一班是即時發車時間時判定。
-     * 那台車和下一班同車牌時，表示下一班還沒開過八德轉運站，看不到後面那台車。
+     * 再下一班（推估）：往永寧方向上，下一班後面最接近八德轉運站的那台即時車；八德轉運站沒有即時車時為 null。
+     * 下一班還沒開過八德轉運站時，後面那台車要往上游找，它到八德的剩餘時間借用下一班走同一段路的時間。
      * 再下一班不會比下一班先開，推估發車時間至少是下一班加 1 分。
      */
-    private fun secondDepartureOf(routeNumber: String, estimates: List<JsonObject>, nextDeparture: Departure): Departure? {
-        val estimate = estimates.estimateAt(BADE_STATION_ID, TOWARD_YONGNING) ?: return null
-        val (busPlate, etaTime) = estimate["etas"]?.jsonArray
-            ?.map { it.jsonObject["busId"]?.jsonPrimitive?.contentOrNull to it.jsonObject.int("etaTime") }
-            ?.minByOrNull { (_, etaTime) -> etaTime } ?: return null
-        if (busPlate == null || busPlate == nextDeparture.busPlate) return null
+    private fun estimatedSecondDepartureOf(
+        routeNumber: String,
+        towardYongning: List<JsonObject>,
+        nextDeparture: Departure,
+    ): Departure? {
+        val badeEta = towardYongning.lastOrNull()?.firstEta() ?: return null
+        val etas = towardYongning.mapNotNull { it.firstEta() }
+        val index = etas.indexOfLast { (busPlate, _) -> busPlate != nextDeparture.busPlate }
+        if (index < 0) return null
+        val (busPlate, etaTime) = etas[index]
+        val remaining = if (index == etas.lastIndex) 0 else badeEta.second - etas[index + 1].second
         return Departure(
             routeNumber = routeNumber,
             kind = DepartureKind.Estimated,
-            minutes = maxOf(etaTime + BADE_TO_YONGNING_MINUTES, nextDeparture.minutes!! + 1),
+            minutes = maxOf(etaTime + remaining + BADE_TO_YONGNING_MINUTES, nextDeparture.minutes!! + 1),
             busPlate = busPlate,
         )
+    }
+
+    /** 再下一班（班表）：路上沒有後面的即時車時，用八德轉運站的班表時刻推算；八德沒有班表時刻時用當天班表。 */
+    private suspend fun scheduledSecondDepartureOf(
+        routeNumber: String,
+        towardYongning: List<JsonObject>,
+        nextDeparture: Departure,
+        now: LocalDateTime,
+    ): Departure? {
+        val badeTime = towardYongning.lastOrNull()?.takeIf { it.firstEta() == null }?.comeTime()
+        val candidates = if (badeTime != null) {
+            listOf(scheduledDeparture(routeNumber, badeTime.plusMinutes(BADE_TO_YONGNING_MINUTES.toLong()), now))
+        } else {
+            departuresByTimetable(routeNumber, now)
+        }
+        return candidates.firstOrNull { it.minutes!! > nextDeparture.minutes!! }
+    }
+
+    /** 當天班表上還沒從起點發車、且符合 [runFilter] 的班次，換算成從永寧轉運站發車的時間。 */
+    private suspend fun departuresByTimetable(
+        routeNumber: String,
+        now: LocalDateTime,
+        runFilter: (LocalTime) -> Boolean = { true },
+    ): List<Departure> {
+        val thisMinute = now.toLocalTime().truncatedTo(ChronoUnit.MINUTES)
+        val minutesToYongning = ORIGIN_TO_BADE_MINUTES.getValue(routeNumber) + BADE_TO_YONGNING_MINUTES
+        return timetableOf(routeNumber, now.toLocalDate())
+            .filter { it >= thisMinute && runFilter(it) }
+            .map { scheduledDeparture(routeNumber, it.plusMinutes(minutesToYongning.toLong()), now) }
+    }
+
+    /** 當天班表的起點發車時刻，由早到晚；抓不到或解析不了時為空，下次更新再試。 */
+    private suspend fun timetableOf(routeNumber: String, date: LocalDate): List<LocalTime> {
+        timetables[routeNumber]?.let { (cachedDate, runs) -> if (cachedDate == date) return runs }
+        return try {
+            Json.parseToJsonElement(timetableDataSource.fetch(routeNumber)).jsonObject
+                .obj("data").obj("dailySchedule")["edges"]!!.jsonArray
+                .map { it.jsonObject.obj("node") }
+                .filter { it.int("goBack") == TOWARD_YONGNING }
+                .mapNotNull { scheduledTimeOf(it["scheduleTime"]!!.jsonPrimitive.content) }
+                .sorted()
+                .also { timetables[routeNumber] = date to it }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            emptyList()
+        }
     }
 
     /** 下一班：依網站前端的發車時間判定規則，先符合者為準。 */
@@ -183,8 +271,11 @@ class DepartureBoard(
             )
         }
         // comeTime 為空字串，或不是 HH:mm（spec 未定義），都沒有任何時間資料：未發車。
-        val comeTime = estimate["comeTime"]?.jsonPrimitive?.contentOrNull.orEmpty()
-        val scheduledTime = scheduledTimeOf(comeTime) ?: return noDeparture(routeNumber, NoDepartureReason.NotYetDeparted)
+        val scheduledTime = estimate.comeTime() ?: return noDeparture(routeNumber, NoDepartureReason.NotYetDeparted)
+        return scheduledDeparture(routeNumber, scheduledTime, now)
+    }
+
+    private fun scheduledDeparture(routeNumber: String, scheduledTime: LocalTime, now: LocalDateTime): Departure {
         val minutesFromNow = minutesFromNow(scheduledTime, now)
         return Departure(
             routeNumber = routeNumber,
@@ -219,6 +310,16 @@ class DepartureBoard(
     private fun List<JsonObject>.estimateAt(stationId: Int, goBack: Int): JsonObject? =
         firstOrNull { it.int("id") == stationId && it.int("goBack") == goBack }
 
+    /** 這一站最早到的即時車（車牌與分鐘數）；沒有即時車或缺少車牌時為 null。 */
+    private fun JsonObject.firstEta(): Pair<String, Int>? {
+        val eta = this["etas"]?.jsonArray?.map { it.jsonObject }?.minByOrNull { it.int("etaTime") } ?: return null
+        val busPlate = eta["busId"]?.jsonPrimitive?.contentOrNull ?: return null
+        return busPlate to eta.int("etaTime")
+    }
+
+    /** 這一站的班表時刻；`comeTime` 不是 HH:mm 時為 null。 */
+    private fun JsonObject.comeTime(): LocalTime? = scheduledTimeOf(this["comeTime"]?.jsonPrimitive?.contentOrNull.orEmpty())
+
     private fun JsonObject.obj(key: String): JsonObject = this[key]!!.jsonObject
     private fun JsonObject.int(key: String): Int = this[key]!!.jsonPrimitive.int
     /** 欄位不存在或為 JSON null 時回傳 [default]。 */
@@ -242,5 +343,7 @@ class DepartureBoard(
         const val TOWARD_YONGNING = 1
         /** 八德轉運站到永寧轉運站的行駛分鐘數，四條關注路線共用；暫定值，待量測。 */
         const val BADE_TO_YONGNING_MINUTES = 24
+        /** 各路線從往永寧方向的起點到八德轉運站的行駛分鐘數；取自 2026-12-28 傍晚的 ebus 即時 ETA，離峰可能較短。 */
+        val ORIGIN_TO_BADE_MINUTES = mapOf("713" to 32, "715" to 33, "716" to 0, "717" to 44)
     }
 }
