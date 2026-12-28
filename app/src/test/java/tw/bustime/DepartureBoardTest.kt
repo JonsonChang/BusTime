@@ -846,4 +846,47 @@ class DepartureBoardTest {
             listOf("713", "716", "717").map { board.nextDepartureOf(it) }.map { it.kind to it.nextStation },
         )
     }
+
+    /** 713 的 FAB-328 還有 [etaTime] 分到永寧，GPS 在永寧轉運站南方約 111 公尺、西方約 101 公尺，直線約 150 公尺。 */
+    private fun route713WithGps(etaTime: Int, gpsBusPlate: String = "FAB-328"): String =
+        route713WithEtas(towardBade = true, etas = """[{"busId":"FAB-328","etaTime":$etaTime,"isLast":false}]""")
+            .replace(Regex("""("node":\{"id":9566,"name":"[^"]*")\}"""), """$1,"lat":24.9657346,"lon":121.435141}""")
+            .replace(""""route":{""", """"route":{"buses":{"edges":[{"node":{"id":"$gpsBusPlate","lat":24.9647346,"lon":121.434141}}]},""")
+
+    @Test
+    fun `即將發車時，下一站附上車輛 GPS 到永寧轉運站的距離，取到 10 公尺`() = runBlocking {
+        val board = board(mapOf("713" to route713WithGps(etaTime = 2)))
+
+        board.refresh()
+
+        assertEquals(NextStation("永寧轉運站", distanceToYongningMeters = 150), board.nextDepartureOf("713").nextStation)
+    }
+
+    @Test
+    fun `還沒到即將發車時，下一站不附距離`() = runBlocking {
+        val board = board(mapOf("713" to route713WithGps(etaTime = 3)))
+
+        board.refresh()
+
+        assertEquals(NextStation("永寧轉運站"), board.nextDepartureOf("713").nextStation)
+    }
+
+    @Test
+    fun `即將發車但上游的車輛清單是 null 時，仍顯示下一站但不附距離`() = runBlocking {
+        val json = route713WithGps(etaTime = 2).replace(Regex(""""buses":\{"edges":\[.*?]}"""), """"buses":{"edges":null}""")
+        val board = board(mapOf("713" to json))
+
+        board.refresh()
+
+        assertEquals(NextStation("永寧轉運站"), board.nextDepartureOf("713").nextStation)
+    }
+
+    @Test
+    fun `即將發車但上游沒有這台車的 GPS 時，仍顯示下一站但不附距離`() = runBlocking {
+        val board = board(mapOf("713" to route713WithGps(etaTime = 2, gpsBusPlate = "AAA-111")))
+
+        board.refresh()
+
+        assertEquals(NextStation("永寧轉運站"), board.nextDepartureOf("713").nextStation)
+    }
 }

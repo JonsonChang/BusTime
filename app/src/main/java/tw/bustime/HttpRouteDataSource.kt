@@ -45,7 +45,8 @@ private const val TIMEOUT_MS = 10_000
 private val ROUTE_QUERY = """
     query(${'$'}r: Int!) {
       route(xno: ${'$'}r, lang: "zh") {
-        stations { edges { goBack orderNo node { id name } } }
+        stations { edges { goBack orderNo node { id name lat lon } } }
+        buses { edges { node { id lat lon } } }
         estimateTimes { edges { node {
           id goBack comeTime isSuspended isConstruction isEvent isOperationDay
           etas { busId etaTime isLast }

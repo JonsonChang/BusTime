@@ -237,7 +237,7 @@ private fun DepartureRow(departure: Departure) {
                         text = it.text(),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
+                        maxLines = if (it.distanceToYongningMeters != null) 2 else 1, // 放不下時換行，不截掉距離
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -335,7 +335,11 @@ private fun Departure.timeUnit(): String? =
 private fun Departure.timeNote(): String? =
     if (kind == DepartureKind.Scheduled) (if (isScheduledTimePassed) "表定已過" else "$minutes 分") else null
 
-private fun NextStation.text(): String = if (isArriving) "$name 進站中" else "下一站 $name"
+private fun NextStation.text(): String = when {
+    distanceToYongningMeters != null -> (if (isArriving) "$name 進站中" else name) + " · 約 $distanceToYongningMeters 公尺"
+    isArriving -> "$name 進站中"
+    else -> "下一站 $name"
+}
 
 private fun NoDepartureReason.text(): String = when (this) {
     NoDepartureReason.NotOperatingToday -> "今日未營運"

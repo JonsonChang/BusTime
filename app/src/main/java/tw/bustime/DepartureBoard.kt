@@ -6,9 +6,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -18,6 +20,9 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.temporal.ChronoUnit
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 /** 路線資料來源：輸入路線號碼，回傳 ebus `route(xno)` 查詢的原始 JSON。 */
 fun interface RouteDataSource {
@@ -64,6 +69,8 @@ data class NextStation(
     val name: String,
     /** 進站中：車正在這一站進站。 */
     val isArriving: Boolean = false,
+    /** 車輛 GPS 到永寧轉運站的直線距離，取到 10 公尺；只有即將發車且上游有這台車的 GPS 時才有。 */
+    val distanceToYongningMeters: Int? = null,
 )
 
 data class Departure(
@@ -176,8 +183,25 @@ class DepartureBoard(
                 }
         }
         return departures.map { departure ->
-            departure.busPlate?.let { departure.copy(nextStation = nextStationOf(it, route, estimates)) } ?: departure
+            departure.busPlate?.let { busPlate ->
+                val distance = if (departure.isDepartingSoon) distanceToYongningOf(busPlate, route) else null
+                departure.copy(nextStation = nextStationOf(busPlate, route, estimates)?.copy(distanceToYongningMeters = distance))
+            } ?: departure
         }
+    }
+
+    /** 某台車的 GPS 到永寧轉運站的直線距離（公尺，取到 10 公尺）；缺少任一座標時為 null。 */
+    private fun distanceToYongningOf(busPlate: String, route: JsonObject): Int? {
+        val bus = route.nodes("buses").firstOrNull { it["id"]?.jsonPrimitive?.contentOrNull == busPlate } ?: return null
+        val yongning = route.nodes("stations").firstOrNull { it.int("id") == YONGNING_STATION_ID } ?: return null
+        val busLat = bus.double("lat") ?: return null
+        val busLon = bus.double("lon") ?: return null
+        val yongningLat = yongning.double("lat") ?: return null
+        val yongningLon = yongning.double("lon") ?: return null
+        // 即將發車的車離永寧很近，把地表當平面算就夠準。
+        val north = Math.toRadians(busLat - yongningLat) * EARTH_RADIUS_METERS
+        val east = Math.toRadians(busLon - yongningLon) * EARTH_RADIUS_METERS * cos(Math.toRadians(yongningLat))
+        return (hypot(north, east) / 10).roundToInt() * 10
     }
 
     /** 某台車的下一站：先往永寧方向、再往八德方向依站序找，第一個最早到的車就是這台車的站。 */
@@ -348,6 +372,11 @@ class DepartureBoard(
     private fun JsonObject.comeTime(): LocalTime? = scheduledTimeOf(this["comeTime"]?.jsonPrimitive?.contentOrNull.orEmpty())
 
     private fun JsonObject.obj(key: String): JsonObject = this[key]!!.jsonObject
+    /** 某個 connection 的所有 node；上游沒給或給 null 的部分略過。 */
+    private fun JsonObject.nodes(key: String): List<JsonObject> =
+        ((this[key] as? JsonObject)?.get("edges") as? JsonArray).orEmpty()
+            .mapNotNull { (it as? JsonObject)?.get("node") as? JsonObject }
+    private fun JsonObject.double(key: String): Double? = this[key]?.jsonPrimitive?.doubleOrNull
     private fun JsonObject.int(key: String): Int = this[key]!!.jsonPrimitive.int
     /** 欄位不存在或為 JSON null 時回傳 [default]。 */
     private fun JsonObject.bool(key: String, default: Boolean = false): Boolean =
@@ -362,6 +391,7 @@ class DepartureBoard(
         const val ARRIVING = "進站中"
         /** 即時發車時間少於這個分鐘數時標示即將發車。 */
         const val DEPARTING_SOON_MINUTES = 3
+        const val EARTH_RADIUS_METERS = 6_371_000.0
         /** 永寧轉運站的 station id。 */
         const val YONGNING_STATION_ID = 9566
         /** 往八德方向的 goBack 值。 */
